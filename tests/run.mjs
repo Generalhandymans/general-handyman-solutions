@@ -38,7 +38,7 @@ const scriptBlocks = [appJsSrc, ...[...shellSrc.matchAll(/<script>([\s\S]*?)<\/s
 let allParse = true;
 for (const b of scriptBlocks) { try { new vm.Script(b); } catch (e) { allParse = false; console.log('script parse error:', e.message); } }
 t('static: all index.html script blocks parse', allParse && scriptBlocks.length >= 2);
-t('static: SW cache is ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+t('static: SW cache is ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
 t('static v92: Bing Webmaster Tools verification meta (msvalidate.01) present in index.html head — repo-carried, no DNS change, survives deploys', htmlSrc.includes('<meta name="msvalidate.01" content="CA95D6E2EB6DDA53B4F4B72A8D883928" />'));
 t('static v93: BingSiteAuth.xml lives in app/public carrying the exact verification key (XML file method; the v92 meta tag stays as belt-and-suspenders)',
   fs.existsSync(path.join(APP_DIR, 'public', 'BingSiteAuth.xml')) &&
@@ -179,7 +179,7 @@ t('static v44 i18n: cart page is one-language-at-a-time (EN|ES toggle, both dict
 t('static v44→v79: app checkout copy is the DEPOSIT law (the $75 hold pitch is gone)', htmlSrc.includes('Deposit due today') && htmlSrc.includes('Balance at completion') && !htmlSrc.includes('$75 authorization hold') && !htmlSrc.includes('Total — pay when the job is done') && !htmlSrc.includes('/api/orders/hold'));
 t('static v44: admin cart builder lives in the panel', htmlSrc.includes('id="adminCarts"') && htmlSrc.includes('id="cartPicker"') && htmlSrc.includes('function createCartLink()') && htmlSrc.includes('function refundRequest('));
 t('static v52: cart custom lines — strict server validation, builder custom/materials/labor-$75 actions, promo totals block', serverSrc.includes('it.custom === true') && serverSrc.includes("kind === 'labor' ? money(unitPrice * 0.8) : unitPrice") && htmlSrc.includes('id="cartCustomName"') && htmlSrc.includes('function cartAddCustomLine(') && htmlSrc.includes('function cartAddLabor75(') && serverSrc.includes('memberSavingsLabel') && serverSrc.includes('ctSaveRow'));
-t('static v54: public cart + estimate pages carry NO Stripe.js / Elements / card element (hosted Checkout only)', (() => { const cartFn = serverSrc.slice(serverSrc.indexOf('function cartPageHtml('), serverSrc.indexOf('function invoiceFromEstimate(')); const estFn = serverSrc.slice(serverSrc.indexOf('function estimatePageHtml('), serverSrc.indexOf('function installPageHtml(')); const bad = s => s.includes('js.stripe.com') || s.includes('cardEl') || s.includes('confirmCardPayment') || s.includes('mountCard'); return cartFn.length > 1000 && estFn.length > 1000 && !bad(cartFn) && !bad(estFn); })());
+t('static v54→v124: the ESTIMATE page still carries NO Stripe.js/Elements; the CART page carries Stripe.js ONLY paired with the v124 hard-failure banner + hosted fallback + hosted join rail (v54 no-embed doctrine superseded by Gabriel 2026-12-04 — safety is now fail-loud, never a silent hang)', (() => { const cartFn = serverSrc.slice(serverSrc.indexOf('function cartPageHtml('), serverSrc.indexOf('function invoiceFromEstimate(')); const estFn = serverSrc.slice(serverSrc.indexOf('function estimatePageHtml('), serverSrc.indexOf('function installPageHtml(')); const bad = s => s.includes('js.stripe.com') || s.includes('cardEl') || s.includes('confirmCardPayment') || s.includes('mountCard'); return cartFn.length > 1000 && estFn.length > 1000 && !bad(estFn) && cartFn.includes('js.stripe.com') && cartFn.includes('payFailBanner') && cartFn.includes('payFallbackBtn') && cartFn.includes('payHostedFlow') && cartFn.includes('loadStripeJs124'); })());
 t('static v54: the dead errLoading copy is gone from the server dictionaries', !serverSrc.includes('errLoading'));
 t('static v54: checkout-session rails exist — cart checkout endpoint, estimate join-checkout, cart-order kind, return verification, webhook branch', serverSrc.includes('cartCheckoutMatch') && serverSrc.includes('estJoinCheckoutMatch') && serverSrc.includes("kind === 'cart-order'") && serverSrc.includes('function checkoutSessionSubscriptionPaid(') && serverSrc.includes('function activateHomeCareFromCheckout(') && serverSrc.includes('function applyEstimateMemberDiscount(') && serverSrc.includes("url.searchParams.get('joined')") && serverSrc.includes("url.searchParams.get('paid')"));
 t('static v55: cart edit rails — PUT endpoint, session-expiry helper, builder edit mode (banner, Edit button, save/cancel)', serverSrc.includes('cartEditMatch') && serverSrc.includes("req.method === 'PUT'") && serverSrc.includes('function expireCartSessions(') && serverSrc.includes("/expire'") && htmlSrc.includes('id="cartEditBanner"') && htmlSrc.includes('function editCart(') && htmlSrc.includes('function saveCartEdit(') && htmlSrc.includes('function cancelCartEdit(') && htmlSrc.includes('function submitCart()'));
@@ -4634,7 +4634,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
     return fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: raw });
   };
   // --- statics ---
-  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v120)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v124)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v124'"));
   t('static v80.1 server: hosted endpoints + both session kinds + the shared hosted settle exist', serverSrc.includes("p === '/api/cart/checkout-hosted'") && serverSrc.includes("p === '/api/cart/checkout-hosted-confirm'") && serverSrc.includes("kind === 'cart-checkout-hosted'") && serverSrc.includes("kind === 'cart-checkout-join'") && serverSrc.includes('function settleHostedCartSession('));
   t('static v80.1 SPA: the failure box carries the hosted door + the stage ref (CFG/JS/INIT) and the config fetch has a hard timeout', htmlSrc.includes("api('/api/cart/checkout-hosted'") && htmlSrc.includes('Pagar en la página segura de Stripe') && htmlSrc.includes('cartStripeFailStage') && htmlSrc.includes('ref: ') && htmlSrc.includes('function cartConfigFetch(') && htmlSrc.includes('config timeout'));
   // --- hosted PAY: session for the deposit, NO order before verify, settle via hosted-confirm, exactly once ---
@@ -8205,6 +8205,65 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v101 w5 M3: the exact $225 menu-order PI pays the order in full', !!reqOk.payment && reqOk.payment.status === 'paid' && reqOk.payment.amountCents === 22500);
 }
 
+// ---------------- v123: STABILITY — the webhook can never 5xx a well-signed event ----------------
+{
+  const adm123 = await req2('POST', '/api/login', { body: { email: 'admin2@t.local', password: 'adminpass1' } });
+  const A123 = adm123.j.token;
+  const wh123 = async (rawBody) => { const ts = Math.floor(Date.now() / 1000); const sig = nodeCrypto.createHmac('sha256', 'whsec_mock_test').update(ts + '.' + rawBody, 'utf8').digest('hex'); return fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: rawBody }); };
+  const sys123 = async () => (await req2('GET', '/api/admin/system', { token: A123 })).j;
+
+  // 1) an UNKNOWN event type is acknowledged, never an error
+  const unk123 = await wh123(JSON.stringify({ id: 'evt_v123_unknown', type: 'v123.totally_unknown_event', data: { object: { id: 'obj_v123' } } }));
+  t('v123 webhook: an unknown event type answers 200', unk123.status === 200);
+  // 2) an event with no data.object is acknowledged too
+  const noObj123 = await wh123(JSON.stringify({ id: 'evt_v123_noobj', type: 'checkout.session.completed' }));
+  t('v123 webhook: an event with no data.object answers 200', noObj123.status === 200);
+  // 3) a genuinely bad signature still earns the 400 (only real forgeries are rejected)
+  const badSig123 = await fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + Math.floor(Date.now() / 1000) + ',v1=' + '0'.repeat(64) }, body: JSON.stringify({ id: 'evt_v123_bad', type: 'payment_intent.succeeded', data: { object: { id: 'pi_v123_bad' } } }) });
+  t('v123 webhook: a bad signature still answers 400', badSig123.status === 400);
+  // 4) a well-signed POISON event (unparseable body) used to earn a 500 and a Stripe
+  //    retry loop; now it answers 200 and is RECORDED for admin review/replay
+  const poison123 = await wh123('not-json-v123{');
+  t('v123 webhook: a well-signed unparseable event answers 200 (never a 500)', poison123.status === 200);
+  const sysAfterPoison = await sys123();
+  t('v123 webhook: the poison event is counted in the system health line', !!(sysAfterPoison.stripeWebhook && sysAfterPoison.stripeWebhook.failedEvents >= 1));
+  const failedList123 = await req2('GET', '/api/admin/stripe/webhook-failed', { token: A123 });
+  t('v123 webhook: the failed event is listed for the admin with its error', failedList123.status === 200 && (failedList123.j.failed || []).some(e => /unparseable/i.test(e.error || '')));
+  // 5) DUPLICATE delivery of the same event id processes ONCE (registry dedupe):
+  //    the processed-events count grows by exactly 1 across two deliveries
+  const before123 = (await sys123()).stripeWebhook.processedEvents;
+  const dupPayload123 = JSON.stringify({ id: 'evt_v123_dup', type: 'charge.refunded', data: { object: { id: 'ch_v123_dup', amount: 5000, amount_refunded: 5000, payment_intent: '', customer: '' } } });
+  const dup1 = await wh123(dupPayload123);
+  const dup2 = await wh123(dupPayload123);
+  const after123 = (await sys123()).stripeWebhook.processedEvents;
+  t('v123 webhook: the same event delivered twice answers 200 both times and processes ONCE', dup1.status === 200 && dup2.status === 200 && after123 === before123 + 1);
+  // 6) replay endpoint: admin-only, and the unparseable entry honestly stays failing
+  const replayAnon123 = await req2('POST', '/api/admin/stripe/webhook-replay', { body: {} });
+  t('v123 webhook: replay refuses non-admins', replayAnon123.status === 401 || replayAnon123.status === 403);
+  const replay123 = await req2('POST', '/api/admin/stripe/webhook-replay', { token: A123, body: {} });
+  t('v123 webhook: replay runs and reports the unparseable entry still failing (no fake success)', replay123.status === 200 && replay123.j.ok === true && replay123.j.stillFailing >= 1 && replay123.j.remaining >= 1);
+  // 7) statics: the nets are in the source
+  t('v123 statics: uncaughtException net + boot-load timeout + failed-event store wired', serverSrc.includes("process.on('uncaughtException'") && serverSrc.includes('AbortSignal.timeout(15000)') && serverSrc.includes('function recordFailedStripeEvent123(') && serverSrc.includes('stripeFailedEvents'));
+  t('v123 statics: dual signing secrets wired (primary + STRIPE_WEBHOOK_SECRET_2)', serverSrc.includes('STRIPE_WEBHOOK_SECRET_2') && serverSrc.includes('function stripeWebhookSecrets123('));
+
+  // 8) MULTI-SECRET verification, live: a dedicated server configured with BOTH
+  //    secrets accepts events signed with EITHER, and still rejects a third.
+  //    (The Nov 23 → Dec 2 outage was a single-secret mismatch killing every
+  //    delivery; rotation must be zero-downtime.)
+  const child123 = spawn('node', ['server.js'], { cwd: APP_DIR, env: Object.assign({}, process.env, { PORT: '8993', DATA_FILE: '/tmp/ghs-v17-test/data-v123.json', SUPABASE_URL: '', SUPABASE_SERVICE_KEY: '', STRIPE_SECRET_KEY: 'sk_test_mock', STRIPE_API_BASE: 'http://127.0.0.1:8980/v1', STRIPE_WEBHOOK_SECRET: 'whsec_primary_v123', STRIPE_WEBHOOK_SECRET_2: 'whsec_secondary_v123' }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const BASE123 = 'http://127.0.0.1:8993';
+  let up123 = false;
+  for (let i = 0; i < 60 && !up123; i++) { try { const r = await fetch(BASE123 + '/api/health'); if (r.ok) up123 = true; } catch (e) {} if (!up123) await sleep(250); }
+  t('v123 multi-secret: the dual-secret test server boots', up123);
+  if (up123) {
+    const whWith = async (secret) => { const payload = JSON.stringify({ id: 'evt_v123_ms_' + secret, type: 'v123.multi_secret_probe', data: { object: { id: 'obj_ms' } } }); const ts = Math.floor(Date.now() / 1000); const sig = nodeCrypto.createHmac('sha256', secret).update(ts + '.' + payload, 'utf8').digest('hex'); return fetch(BASE123 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: payload }); };
+    t('v123 multi-secret: an event signed with the PRIMARY secret verifies (200)', (await whWith('whsec_primary_v123')).status === 200);
+    t('v123 multi-secret: an event signed with the SECONDARY secret verifies (200) — rotation can never strand deliveries', (await whWith('whsec_secondary_v123')).status === 200);
+    t('v123 multi-secret: an event signed with an UNKNOWN secret is still rejected (400)', (await whWith('whsec_wrong_v123')).status === 400);
+  }
+  try { child123.kill('SIGTERM'); } catch (e) {}
+}
+
 
 // ---------------- v101 wave 6: M9 trial tombstone + M10 email canonicalization ----------------
 {
@@ -8531,7 +8590,38 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v102 statics: the chat widget ships in the shell (fab + panel) and the client posts to the assistant endpoints', shellSrc.includes('id="assistantPanel"') && shellSrc.includes('id="assistantFab"') && appJsSrc.includes('/api/assistant/message') && appJsSrc.includes('/api/assistant/photo') && appJsSrc.includes('ghsMenuLang'));
   t('v102 statics: the assistant panel is dark brand (never white) with the brand red', appCssSrc.includes('#assistantPanel') && appCssSrc.includes('background:#101013') && appCssSrc.includes('#e42535'));
   t('v102 statics: server assistant prices ONLY from SERVER_MENU via serverMenuTotals + depositSplit (no hardcode)', serverSrc.includes('function assistantQuoteFor') && serverSrc.includes('serverMenuTotals(serviceId') && serverSrc.includes('depositSplit(Math.round(due * 100))'));
-  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v120)', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v124)', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+}
+
+// ---------------- v122: LIGHTS PHOTO-FIRST (Gabriel, 2026-11-27) ----------------
+// Holiday-lights installs are NEVER a flat quote sight-unseen: standard
+// rooflines start at the menu price, steep roofs/peaks are priced by zone
+// by Gabriel from the house photo (the Becky / American Canyon rule).
+{
+  const adm122 = await req2('POST', '/api/login', { body: { email: 'admin2@t.local', password: 'adminpass1' } });
+  const AW122 = adm122.j.token;
+  const chat122 = (sid, lang, text) => req2('POST', '/api/assistant/message', { body: { sessionId: sid, lang, text } });
+
+  const l1 = await chat122('v122-lights-en', 'en', 'How much to hang Christmas lights on my house?');
+  t('v122 assistant: EN christmas lights = photo-first escalation, NO flat quote, NO cart-able service', l1.status === 200 && l1.j.action === 'escalate' && l1.j.reason === 'lights_photo_quote' && !l1.j.quote);
+  t('v122 assistant: lights reply frames the standard-roofline starting prices from the catalog ($215/$295), names the steep/photo rule', l1.j.reply.includes('$215') && l1.j.reply.includes('$295') && /photo/i.test(l1.j.reply) && /steep/i.test(l1.j.reply) && /zone/i.test(l1.j.reply));
+  const l2 = await chat122('v122-lights-es', 'es', '¿Cuánto cuesta poner las luces de navidad?');
+  t('v122 assistant: ES luces de navidad = photo-first escalation in Spanish', l2.status === 200 && l2.j.action === 'escalate' && l2.j.reason === 'lights_photo_quote' && l2.j.reply.includes('$215') && l2.j.reply.includes('$295') && l2.j.reply.includes('foto') && l2.j.reply.includes('zonas'));
+  const l3 = await chat122('v122-takedown', 'en', 'How much to take down my Christmas lights?');
+  t('v122 assistant: take-downs are NOT the photo-first install flow', !(l3.j && l3.j.reason === 'lights_photo_quote'));
+  const l4 = await chat122('v122-tv', 'en', 'How much to mount my TV?');
+  t('v122 assistant: normal menu quoting untouched (TV still quotes $175 from the catalog)', l4.j.action === 'quote' && l4.j.quote && l4.j.quote.list === 175);
+
+  // The lights case lands in admin WITH the house photo and the lights reason
+  const ph122 = await req2('POST', '/api/assistant/photo', { body: { sessionId: 'v122-lights-en', photo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' } });
+  const esc122 = await req2('POST', '/api/assistant/escalate', { body: { sessionId: 'v122-lights-en', lang: 'en', name: 'V122 Lights', phone: '(707) 555-0177', address: '9 V122 Ct', city: 'Fairfield', serviceText: 'hang Christmas lights on my house' } });
+  const cases122 = await req2('GET', '/api/admin/assistant-cases', { token: AW122 });
+  const lc = (cases122.j.cases || []).find(c => c.id === (esc122.j && esc122.j.caseId));
+  t('v122 assistant: the lights escalation lands in admin as a lights_photo_quote case with the photo attached', ph122.status === 200 && esc122.status === 201 && !!lc && lc.reason === 'lights_photo_quote' && lc.photos === 1);
+
+  t('v122 statics: server carries the photo-first lights rule and reads the starting prices from SERVER_MENU', serverSrc.includes('lights_photo_quote') && serverSrc.includes('function assistantLightsReply') && serverSrc.includes("SERVER_MENU['holiday-lights']") && serverSrc.includes("SERVER_MENU['holiday-lights-two-story']"));
+  t('v122 statics: menu metas state the standard-roofline condition EN+ES (no more flat Book early on lights)', appJsSrc.includes('Standard roofline — steep roofs priced by photo') && appJsSrc.includes('Techo estándar — inclinados se cotizan con foto') && !appJsSrc.includes('Book early') && !appJsSrc.includes('Reserva temprano'));
+  t('v122 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
 }
 
 // ---------------- v105: JUNK PACKAGE (5 new services + /junk-removal + bot routes + IndexNow) ----------------
@@ -8700,7 +8790,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const sitemapWww107 = await fetch(BASE + '/sitemap-www.xml');
   t('v107 robots: /sitemap-www.xml route still serves 200 (door kept, just not advertised in robots.txt)',
     sitemapWww107.status === 200);
-  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v120)', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v124)', swSrc.includes("const CACHE = 'ghs-app-v124'"));
 }
 
 // ---------------- v108: CART RESCUE PANEL ----------------
@@ -8794,7 +8884,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   // --- statics ---
   t('v108 statics: server rescue rows + listing endpoint + manual remind route wired to the existing cart_reminder mechanism', serverSrc.includes('function cartRescueRows()') && serverSrc.includes("p === '/api/admin/cart-rescue'") && serverSrc.includes('cartRemindMatch') && (serverSrc.match(/sendAutomation\('cart_reminder', \{ cart: publicCart\(c\) \}\)/g) || []).length >= 2);
   t('v108 statics: admin rescue section + loader + remind action wired in the client (EN+ES labels)', htmlSrc.includes('id="adminCartRescue"') && appJsSrc.includes('function loadAdminCartRescue(') && appJsSrc.includes('function cartRescueRemind(') && appJsSrc.includes('Cart rescue') && appJsSrc.includes('Rescate de carritos') && appJsSrc.includes('loadAdminCartRescue();'));
-  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v120)', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v124)', swSrc.includes("const CACHE = 'ghs-app-v124'"));
   try { child9.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -8994,7 +9084,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
     serverSrc.includes('function cartReminderText(') && serverSrc.includes('textReminder: cartReminderText(c)') && serverSrc.includes('cartRemindTextMatch') && serverSrc.includes("audit(user, 'cart.reminder_text'"));
   t('v110 statics: client Copy-text action + cache + EN/ES labels wired in the rescue panel',
     appJsSrc.includes('function cartRescueText(') && appJsSrc.includes('cartRescueRowsCache') && appJsSrc.includes('Copy text') && appJsSrc.includes('Copiar texto') && appJsSrc.includes('remind-text'));
-  t('v110 statics: SW cache bumped to ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v110 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
   try { child10.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9020,7 +9110,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v111 doors: served pages carry the CONFIGURED review link + the photo-estimate deep link (placeholders fully substituted, EN+ES) + the since-2020 footer line', door111.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111.includes('/#estimate') && !door111.includes('%%REVIEW%%') && !door111.includes('%%ESTIMATE%%') && door111.includes('Free photo estimate') && door111.includes('Estimado gratis por foto') && door111.includes('Operating since 2020') && door111b.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111b.includes('/#estimate'));
   t('v111 statics: the shell head no longer loads Stripe.js or Leaflet synchronously, and the lazy injectors own them (Stripe at the payment step, Leaflet JS+CSS at the first map)', !shellSrc.includes('js.stripe.com') && !shellSrc.includes('leaflet') && appJsSrc.includes("if (pk && typeof Stripe === 'undefined') await loadStripeJs();") && appJsSrc.includes('leaflet@1.9.4/dist/leaflet.css') && appJsSrc.includes('ensureLeaflet().then(function (ok)'));
   t('v111 statics: the #estimate deep link is wired (hash consumer -> goFreeEstimate) and the homepage footer explore block links all 20 doors + the reviews link + since-2020', appJsSrc.includes('function checkEstimateHash(') && appJsSrc.includes("location.hash || '') !== '#estimate'") && appJsSrc.includes('checkEstimateHash();') && ['/homecare', '/plus', '/plus2', '/yard', '/junk-removal', '/tree', '/handyman-fairfield', '/handyman-suisun-city', '/handyman-vacaville', '/handyman-vallejo', '/handyman-benicia', '/handyman-napa', '/handyman-concord', '/handyman-antioch', '/carpentry-fairfield', '/electrical-fairfield', '/plumbing-fairfield', '/yard-work-fairfield', '/mobile-mechanic-fairfield'].every(u => appJsSrc.includes('href="' + u + '"') || appJsSrc.includes("'" + u + "'")) && appJsSrc.includes('GOOGLE_REVIEW_URL') && appJsSrc.includes("footSince: 'Operating since 2020'") && appJsSrc.includes("footSince: 'Operando desde 2020'"));
-  t('v111 statics: SW cache bumped to ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v111 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
 }
 
 // ---------------- v112: INSTALL PAGE — iOS GUIDED SHEET ----------------
@@ -9035,7 +9125,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v112 statics: the dead scroll-to-bottom fallback is GONE; a promptless tap opens the sheet on iOS and scroll+flashes the visitor own card elsewhere', !instFn112.includes('document.body.scrollHeight') && instFn112.includes('sheet.style.display="block"') && instFn112.includes('getElementById("myCard")') && instFn112.includes('classList.add("flash")'));
   t('v112 statics: non-Safari iOS browsers are detected (CriOS/FxiOS/Edge/in-app) so the sheet can demand Safari first', instFn112.includes('var notSafari=/crios|fxios|edgios|opios|fbav|fban|instagram|micromessenger/i'));
   t('v112 statics: platformCards tags the visitor own (first) card id=myCard in both orders', serverSrc.includes("card(T.iosH, T.iosSteps, 'myCard')") && serverSrc.includes("card(T.androidH, T.androidSteps, 'myCard')"));
-  t('v112 statics: SW cache bumped to ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v112 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
   const instIos112 = await (await fetch(BASE + '/instalar', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } })).text();
   t('v112 http: /instalar for an iPhone UA serves the sheet and puts id=myCard on the FIRST card (the iOS one)', instIos112.includes('id="iosSheet"') && instIos112.indexOf('id="myCard"') > -1 && instIos112.indexOf('id="myCard"') < instIos112.indexOf('On Android') && instIos112.includes('On iPhone / iPad (Safari)'));
   const instEs112 = await (await fetch(BASE + '/instalar?lang=es')).text();
@@ -9157,6 +9247,83 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const hSess116 = Object.values(stripeState.sessions).find(s => s.metadata && s.metadata.checkoutId === (h116.j && h116.j.checkoutId));
   t('v116 hosted: Medium + 4 strands — totals $359/$359/$0 and the session itself is $359.00', h116.status === 200 && h116.j.totals.due === 359 && h116.j.totals.deposit === 359 && h116.j.totals.balance === 0 && !!hSess116 && hSess116.amount_total === 35900);
 }
+
+// ---------------- v124: embedded card payment on the public cart page ----------------
+// Gabriel's order (2026-12-04): the customer pays ON his page — the
+// Payment Element mounts on the cart page; the hosted redirect stays
+// only as the join rail + the failure fallback. Plus his When rule:
+// estimates + deposit bookings show the When block, INVOICES
+// (payFull carts) never do.
+{
+  const adm124 = await req2('POST', '/api/login', { body: { email: 'admin2@t.local', password: 'adminpass1' } });
+  const A124 = adm124.j.token;
+  const det124 = { name: 'Colleen Sass', phone: '(707) 246-5999', email: 'csass207@gmail.com', address: '207 Taft St', city: 'Fairfield', when: '' };
+  const reqCountFor124 = async (cartId) => { const rr = await req2('GET', '/api/requests', { token: A124 }); return (rr.j.requests || []).filter(x => x.menuOrder && x.menuOrder.cartId === cartId); };
+
+  // --- page shape: payFull (invoice) cart has NO When block; deposit cart keeps it ---
+  const cartFull124 = await req2('POST', '/api/admin/carts', { token: A124, body: { items: [{ serviceId: 'garbage-disposal-swap', name: 'Garbage Disposal Swap', qty: 1, unitPrice: 75 }], payFull: true, customerName: 'Colleen Sass' } });
+  t('v124 setup: payFull cart created ($75, one CRT link)', cartFull124.status === 201 && cartFull124.j.cart.listTotal === 75 && cartFull124.j.cart.payFull === true);
+  const fullId124 = cartFull124.j.cart.id;
+  const pageFull124 = await (await fetch(BASE2 + '/cart/' + fullId124)).text();
+  t('v124 page: a payFull (invoice) cart renders NO When block (no date/window/notes fields)', !pageFull124.includes('id="cDate"') && !pageFull124.includes('id="cWin"') && !pageFull124.includes('id="cWhenText"'));
+  t('v124 page: the embedded card box + hard-failure banner + fallback button render on the cart page', pageFull124.includes('id="cardElement"') && pageFull124.includes('id="payFailBanner"') && pageFull124.includes('id="payFallbackBtn"') && pageFull124.includes('embedded-checkout') && pageFull124.includes('NOT completed'));
+  const cartDep124 = await req2('POST', '/api/admin/carts', { token: A124, body: { items: [{ serviceId: 'garbage-disposal-swap', name: 'Garbage Disposal Swap', qty: 1, unitPrice: 125 }, { serviceId: 'door-slab-swap', name: 'Door Slab Swap', qty: 1, unitPrice: 125 }] } });
+  const depId124 = cartDep124.j.cart.id;
+  const pageDep124 = await (await fetch(BASE2 + '/cart/' + depId124)).text();
+  t('v124 page: a deposit (booking) cart STILL renders the When block', pageDep124.includes('id="cDate"') && pageDep124.includes('id="cWin"') && pageDep124.includes('id="cWhenText"'));
+
+  // --- PI creation: correct split amounts, server-derived ---
+  const ecFull = await req2('POST', '/api/carts/' + fullId124 + '/embedded-checkout', { body: det124 });
+  const piFull = ecFull.j && stripeState.pis[ecFull.j.paymentIntentId];
+  t('v124 embedded: a payFull cart PI is created for the FULL total ($75 -> 7500) with cart binding metadata', ecFull.status === 200 && ecFull.j.embedded === true && !!ecFull.j.clientSecret && ecFull.j.amount === 75 && !!piFull && piFull.amount === 7500 && piFull.metadata.kind === 'cart-link-embedded' && piFull.metadata.cartId === fullId124 && piFull.metadata.checkoutId === ecFull.j.checkoutId);
+  const ecDep = await req2('POST', '/api/carts/' + depId124 + '/embedded-checkout', { body: Object.assign({}, det124, { email: 'dep124@test.com', when: 'Tomorrow · Morning (8am-12pm)' }) });
+  const piDep = ecDep.j && stripeState.pis[ecDep.j.paymentIntentId];
+  t('v124 embedded: a $250 deposit cart PI is created for the DEPOSIT only ($50 flat tier -> 5000)', ecDep.status === 200 && !!piDep && piDep.amount === 5000 && ecDep.j.deposit === 50 && ecDep.j.balance === 200 && ecDep.j.total === 250);
+  const cartBig124 = await req2('POST', '/api/admin/carts', { token: A124, body: { items: [{ serviceId: 'starter-replacement', name: 'Starter Replacement', qty: 1, unitPrice: 250 }, { serviceId: 'garbage-disposal-swap', name: 'Garbage Disposal Swap', qty: 1, unitPrice: 125 }, { serviceId: 'door-slab-swap', name: 'Door Slab Swap', qty: 1, unitPrice: 125 }, { serviceId: 'faucet-replacement', name: 'Faucet Replacement', qty: 1, unitPrice: 135 }] } });
+  const bigId124 = cartBig124.j.cart.id;
+  const ecBig = await req2('POST', '/api/carts/' + bigId124 + '/embedded-checkout', { body: Object.assign({}, det124, { email: 'big124@test.com' }) });
+  const piBig = ecBig.j && stripeState.pis[ecBig.j.paymentIntentId];
+  t('v124 embedded: a $635 cart PI is created at the 40% deposit law (25400)', cartBig124.j.cart.listTotal === 635 && ecBig.status === 200 && !!piBig && piBig.amount === 25400 && ecBig.j.deposit === 254 && ecBig.j.balance === 381);
+  const ecJoin = await req2('POST', '/api/carts/' + depId124 + '/embedded-checkout', { body: Object.assign({}, det124, { email: 'dep124@test.com', join: true }) });
+  t('v124 embedded: join:true is REFUSED on the embedded door (membership stays on the hosted rail)', ecJoin.status === 400 && ecJoin.j.useHosted === true);
+
+  // --- confirm: unpaid PI settles nothing ---
+  const confEarly124 = await req2('POST', '/api/carts/' + fullId124 + '/embedded-confirm', { body: { checkoutId: ecFull.j.checkoutId, paymentIntentId: ecFull.j.paymentIntentId } });
+  t('v124 confirm: an UNPAID PI confirms nothing (400, no order)', confEarly124.status === 400 && (await reqCountFor124(fullId124)).length === 0);
+
+  // --- confirm: wrong amount rejected ---
+  stripeState.pis[ecFull.j.paymentIntentId].amount_received = 7400;
+  await mockPiStatus(ecFull.j.paymentIntentId, 'succeeded');
+  const confWrongAmt = await req2('POST', '/api/carts/' + fullId124 + '/embedded-confirm', { body: { checkoutId: ecFull.j.checkoutId, paymentIntentId: ecFull.j.paymentIntentId } });
+  t('v124 confirm: a succeeded PI for the WRONG amount is rejected (400, no order)', confWrongAmt.status === 400 && (await reqCountFor124(fullId124)).length === 0);
+
+  // --- confirm: mismatched checkout / foreign PI rejected ---
+  const confMismatch = await req2('POST', '/api/carts/' + depId124 + '/embedded-confirm', { body: { checkoutId: ecFull.j.checkoutId, paymentIntentId: ecFull.j.paymentIntentId } });
+  const confWrongPi = await req2('POST', '/api/carts/' + fullId124 + '/embedded-confirm', { body: { checkoutId: ecFull.j.checkoutId, paymentIntentId: ecDep.j.paymentIntentId } });
+  t('v124 confirm: a checkout named under the WRONG cart 404s, and a foreign PI is refused', confMismatch.status === 404 && confWrongPi.status === 400 && (await reqCountFor124(fullId124)).length === 0);
+
+  // --- confirm: the real payment settles exactly once ---
+  stripeState.pis[ecFull.j.paymentIntentId].amount_received = 7500;
+  const confOk124 = await req2('POST', '/api/carts/' + fullId124 + '/embedded-confirm', { body: { checkoutId: ecFull.j.checkoutId, paymentIntentId: ecFull.j.paymentIntentId } });
+  const ordersFull124 = await reqCountFor124(fullId124);
+  t('v124 confirm: the verified payment books the order (paid in full $75)', confOk124.status === 200 && confOk124.j.ok === true && ordersFull124.length === 1 && !!ordersFull124[0].payment && ordersFull124[0].payment.status === 'paid' && ordersFull124[0].payment.amountCents === 7500);
+  const confAgain124 = await req2('POST', '/api/carts/' + fullId124 + '/embedded-confirm', { body: { checkoutId: ecFull.j.checkoutId, paymentIntentId: ecFull.j.paymentIntentId } });
+  const whDup124 = await wh2('payment_intent.succeeded', stripeState.pis[ecFull.j.paymentIntentId]);
+  t('v124 confirm: re-confirm + webhook replay settle EXACTLY once (already:true, one order)', confAgain124.status === 200 && confAgain124.j.already === true && confAgain124.j.requestId === confOk124.j.requestId && whDup124.status === 200 && (await reqCountFor124(fullId124)).length === 1);
+  const pagePaid124 = await (await fetch(BASE2 + '/cart/' + fullId124)).text();
+  t('v124 page: after the embedded payment the cart page renders the server-side PAID state', pagePaid124.includes('Paid in full') && pagePaid124.includes(confOk124.j.requestId));
+
+  // --- deposit cart settles as BOOKED (deposit state) through the same door ---
+  await mockPiStatus(ecDep.j.paymentIntentId, 'succeeded');
+  const confDep124 = await req2('POST', '/api/carts/' + depId124 + '/embedded-confirm', { body: { checkoutId: ecDep.j.checkoutId, paymentIntentId: ecDep.j.paymentIntentId } });
+  const ordersDep124 = await reqCountFor124(depId124);
+  t('v124 confirm: the deposit cart books as DEPOSIT ($50 of $250, balance $200 — not paid in full)', confDep124.status === 200 && ordersDep124.length === 1 && ordersDep124[0].payment.status === 'deposit' && ordersDep124[0].payment.amountCents === 5000 && ordersDep124[0].payment.balanceCents === 20000);
+
+  // --- statics ---
+  t('v124 statics: embedded endpoints + settle helper + PI kind wired in the server', serverSrc.includes('/embedded-checkout') && serverSrc.includes('/embedded-confirm') && serverSrc.includes('function settleCartLinkEmbedded(') && serverSrc.includes('cart-link-embedded') && serverSrc.includes('function supersedeCartLinkEmbedded('));
+  t('v124 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+}
+
 
 try { child3b.kill('SIGTERM'); } catch (e) {}
 
@@ -9318,7 +9485,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v118 statics: server CRM block + endpoints + stages wired', serverSrc.includes("p === '/api/admin/crm'") && serverSrc.includes('function crmFicha(') && serverSrc.includes('function crmCustomers(') && serverSrc.includes("'deposito_pendiente'") && serverSrc.includes("audit(user, 'crm.update'"));
   t('v118 statics: admin Clientes/CRM panel + ficha wired in the client (EN/ES labels, loadAdmin hook)', appJsSrc.includes('function loadAdminCrm(') && appJsSrc.includes('function openCrmFicha(') && appJsSrc.includes('loadAdminCrm();') && appJsSrc.includes('Depósito pendiente') && shellSrc.includes('id="adminCrm"') && shellSrc.includes('id="admSecCrm"'));
-  t('v118 statics: SW cache bumped to ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v118 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
   try { child18.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9398,7 +9565,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v119 statics: server lead endpoints + manual merge wired', serverSrc.includes("p === '/api/admin/crm/leads'") && serverSrc.includes('function crmManualEntry(') && serverSrc.includes('function crmAllCustomers(') && serverSrc.includes("audit(user, 'crm.lead.create'") && serverSrc.includes("audit(user, 'crm.lead.delete'"));
   t('v119 statics: admin add-lead form + manual badge + delete wired in the client (ADM119 EN/ES)', appJsSrc.includes('function toggleCrmLeadForm(') && appJsSrc.includes('function createCrmLead(') && appJsSrc.includes('function deleteCrmLead(') && appJsSrc.includes('ADM119') && appJsSrc.includes('Agregar lead') && appJsSrc.includes('/api/admin/crm/leads'));
-  t('v119 statics: SW cache bumped to ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v119 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
   try { child19.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9469,7 +9636,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v120 statics: server follow-up text builders wired (v110 reuse + review URL helper)', serverSrc.includes('function crmFollowUpTexts(') && serverSrc.includes('cartReminderText(best)') && serverSrc.includes('function crmReviewText(') && serverSrc.includes('followUpTexts: crmFollowUpTexts(e)'));
   t('v120 statics: admin Seguimiento block + copy wired in the client (ADM120 EN/ES)', appJsSrc.includes('ADM120') && appJsSrc.includes('function copyCrmFuText(') && appJsSrc.includes('function crmFuTextsHtml120(') && appJsSrc.includes('Textos de seguimiento') && appJsSrc.includes('followUpTexts'));
-  t('v120 statics: SW cache bumped to ghs-app-v120', swSrc.includes("const CACHE = 'ghs-app-v120'"));
+  t('v120 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
   try { child20.kill('SIGTERM'); } catch (e) {}
 }
 

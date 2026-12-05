@@ -55,7 +55,7 @@ function save() {
 async function loadFromSupabase() {
   if (!SB_URL || !SB_KEY) { cloudLoadState = 'local'; return; }
   try {
-    const r = await fetch(SB_URL + '/rest/v1/ghs_state?key=eq.app&select=value', { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY } });
+    const r = await fetch(SB_URL + '/rest/v1/ghs_state?key=eq.app&select=value', { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }, signal: AbortSignal.timeout(15000) }); // v123: the server only listens AFTER this load — an unbounded fetch let a hung Supabase stall boot (and every cold start) forever; a timeout lands in the existing 'failed' gate, which is safe (save() refuses to overwrite cloud state)
     if (!r.ok) throw new Error('HTTP ' + r.status); // v101 (M24): an HTTP error is a FAILED load, not an empty one
     const rows = await r.json();
     if (Array.isArray(rows) && rows.length === 0) { cloudLoadState = 'ok'; console.log('Supabase state table empty — first boot, local state is the seed.'); }
@@ -285,7 +285,7 @@ function noteLegacyLinkUse(kind, idStr, req) {
 // Which public credential family a path resolves against — null when the
 // path is not a public credential lookup at all.
 function publicCredTarget(p) {
-  let m = p.match(/^\/cart\/([\w-]+)$/) || p.match(/^\/api\/carts\/([\w-]+)\/(?:checkout|member-check)$/);
+  let m = p.match(/^\/cart\/([\w-]+)$/) || p.match(/^\/api\/carts\/([\w-]+)\/(?:checkout|member-check|embedded-checkout|embedded-confirm)$/);
   if (m) return { kind: 'cart', id: m[1] };
   m = p.match(/^\/invoice\/([\w-]+)$/) || p.match(/^\/api\/invoices\/([\w-]+)\/(?:pay|schedule)$/);
   if (m) return { kind: 'invoice', id: m[1] };
@@ -1367,6 +1367,16 @@ function fireAutomation(type, payload) { sendAutomation(type, payload).catch(() 
 // return 400 "payments not connected" instead of crashing.
 const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY || '';
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
+// v123 STABILITY: a SECOND accepted signing secret. Root cause of the
+// Nov 23 → Dec 2 webhook outage (proven 2026-12-03 by resending a real
+// signed event from the Stripe dashboard): the app's configured secret
+// did not match the live endpoint's secret, so EVERY delivery — real
+// payments included — was rejected 400 "bad signature" until Stripe
+// disabled the endpoint. With two slots, a secret/endpoint rotation is
+// zero-downtime: put the NEW secret in STRIPE_WEBHOOK_SECRET_2 first,
+// confirm deliveries verify, then swap the primary at leisure. A
+// mismatch can never again silently kill every delivery at once.
+const STRIPE_WEBHOOK_SECRET_2 = process.env.STRIPE_WEBHOOK_SECRET_2 || '';
 // STRIPE_API_BASE exists so local tests can point the Stripe client at a
 // mock; production leaves it unset and always talks to api.stripe.com.
 const STRIPE_API = process.env.STRIPE_API_BASE || 'https://api.stripe.com/v1';
@@ -2178,6 +2188,7 @@ function buildSystemHealth() {
     lastSnapshot: snaps.reduce((m, s) => (s && s.date && s.date > (m || '')) ? s.date : m, null),
     snapshots: snaps.length,
     stripeConfigured: stripeReady(),
+    stripeWebhook: { processedEvents: stripeEventRegistry().length, failedEvents: stripeFailedEvents().length, lastFailureAt: stripeFailedEvents().length ? stripeFailedEvents()[stripeFailedEvents().length - 1].at : null },
     googleReviewUrl: googleReviewUrl()
   };
 }
@@ -2571,7 +2582,7 @@ async function createCheckoutSession(kind, user, opts) {
   params['metadata[tipCents]'] = String(tipCents);
   return stripeApi('/checkout/sessions', params);
 }
-function readRawBody(req) { return new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => r(b)); }); }
+function readRawBody(req) { return new Promise(r => { const chunks = []; req.on('data', c => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c))); req.on('end', () => r(Buffer.concat(chunks).toString('utf8'))); }); } // v123: was per-chunk string concat — a multi-byte UTF-8 char split across TCP chunks decoded into replacement chars and silently corrupted the HMAC input (a latent bad-signature cause; Buffer.concat decodes the whole body once)
 // ---------- Inline one-submit membership subscriptions ----------
 // Shared core of the inline card flow (HomeCare since 2026-10-19, extended
 // to Yard Care / HomeCare Plus 2026-10-21): the member's card is collected
@@ -2716,13 +2727,29 @@ async function checkoutSessionSubscriptionPaid(sess) {
   const paid = sess.payment_status === 'paid' && await subscriptionIsPaid(sub);
   return { paid, sub };
 }
+// v123: every configured signing secret, by NAME (values never logged).
+function stripeWebhookSecrets123() {
+  const list = [];
+  if (STRIPE_WEBHOOK_SECRET) list.push({ name: 'STRIPE_WEBHOOK_SECRET', value: STRIPE_WEBHOOK_SECRET });
+  if (STRIPE_WEBHOOK_SECRET_2) list.push({ name: 'STRIPE_WEBHOOK_SECRET_2', value: STRIPE_WEBHOOK_SECRET_2 });
+  return list;
+}
 function verifyStripeSig(payload, header) {
-  if (!STRIPE_WEBHOOK_SECRET) return false;
+  const secrets = stripeWebhookSecrets123();
+  if (!secrets.length) return false;
   const m = /t=(\d+).*v1=([a-f0-9]+)/.exec(header || '');
   if (!m) return false;
   if (Math.abs(Date.now() / 1000 - Number(m[1])) > 300) return false; // stale signature
-  const expected = crypto.createHmac('sha256', STRIPE_WEBHOOK_SECRET).update(m[1] + '.' + payload, 'utf8').digest('hex');
-  try { return crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(m[2], 'hex')); } catch (e) { return false; }
+  for (const s of secrets) {
+    const expected = crypto.createHmac('sha256', s.value).update(m[1] + '.' + payload, 'utf8').digest('hex');
+    let ok = false;
+    try { ok = crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(m[2], 'hex')); } catch (e) { ok = false; }
+    if (ok) {
+      if (secrets.length > 1 && s.name !== 'STRIPE_WEBHOOK_SECRET') console.log('stripe webhook: signature verified with the SECONDARY secret (' + s.name + ') — the primary does not match this endpoint; plan the swap.');
+      return true;
+    }
+  }
+  return false;
 }
 // v94: throttle stamp for the webhook bad-signature admin alarm (the
 // rejection itself is console-logged on EVERY hit; the notification +
@@ -3064,6 +3091,53 @@ function settleHostedCartSession(pc, sess) {
   }
   const depC = dueSplitForItems(pc.items, Math.round(Number(pc.totals.due) * 100)).depositCents; // v115
   return settleCartCheckout(pc, { id: sess.payment_intent || '', amount_received: depC, amount: depC });
+}
+// ---------- v124: EMBEDDED card payment on Gabriel's public cart page ----------
+// Gabriel's order (2026-12-04): the customer pays ON his page — the
+// Stripe Payment Element mounts on the cart page itself (card data
+// only ever inside Stripe's iframe) instead of the v54 redirect to a
+// Stripe-hosted page. The money discipline is IDENTICAL to the hosted
+// rail: the server creates a PaymentIntent for the amount due today
+// (cartSplit — the deposit law, or the full total on a payFull cart),
+// stamps the split on the cart (c.pendingDeposit, the very stamp the
+// hosted handler uses) and on a pending-checkout snapshot (pc, the
+// account rail's pattern), and the order is born ONLY through
+// settleCartPayment after the PI is verified server-side (status
+// succeeded + metadata binding + exact cents). The hosted door stays
+// as the page's failure fallback and as the join rail (a membership
+// subscription + trial cannot ride a bare PaymentIntent).
+async function supersedeCartLinkEmbedded(c) {
+  // v78 doctrine, cart-link rail: a newer checkout replaces the older
+  // unsettled ones and cancels their PIs at Stripe. A PI that already
+  // succeeded cannot be canceled — its snapshot stays settleable ON
+  // PURPOSE (the customer did pay it).
+  for (const old of cartCheckoutsOf()) {
+    if (!old || old.cartId !== (c && c.id) || old.requestId || old.superseded) continue;
+    if (!old.pi) { old.superseded = true; continue; }
+    try { const cx = await stripeApi('/payment_intents/' + encodeURIComponent(old.pi) + '/cancel', {}); if (cx && cx.status === 'canceled') old.superseded = true; } catch (e) { /* un-cancelable (already succeeded): stays settleable */ }
+  }
+  if (c && c.embeddedCheckoutId) {
+    const cur = cartCheckoutsOf().find(x => x.id === c.embeddedCheckoutId);
+    if (cur && cur.superseded) delete c.embeddedCheckoutId;
+  }
+}
+function settleCartLinkEmbedded(pc, piObj) {
+  if (!pc || !piObj) return null;
+  if (pc.superseded) return null; // a replaced checkout NEVER settles
+  if (pc.requestId) { const ex = db.requests.find(x => x.id === pc.requestId); if (ex) return ex; }
+  const c = cartsOf().find(x => x.id === pc.cartId);
+  if (!c) return null;
+  const cents = Math.round(Number(piObj.amount_received != null ? piObj.amount_received : piObj.amount) || 0);
+  if (!(cents > 0) || cents !== Math.round(Number(pc.expectCents) || 0)) return null; // exact cents or nothing
+  if (!settleCartPayment(c, { pi: piObj.id || '', amountCents: cents })) {
+    // The cart may already carry its order (a twin door settled it):
+    // adopt it so this snapshot closes idempotently too.
+    if (c.requestId) { pc.requestId = c.requestId; pc.settledAt = new Date().toISOString(); const ex = db.requests.find(x => x.id === c.requestId); if (ex) return ex; }
+    return null;
+  }
+  pc.requestId = c.requestId || '';
+  pc.settledAt = new Date().toISOString();
+  return pc.requestId ? (db.requests.find(x => x.id === pc.requestId) || null) : null;
 }
 // ---------- Admin carts (v44, DISENO-PAGO-COMPLETO) ----------
 // Gabriel builds a cart from the menu in the admin ("meter las 2 cosas al
@@ -4190,6 +4264,26 @@ function settleEstimateFromSession(r, sess, u) {
 // v101 (M5): Stripe delivers events at-least-once — this registry is the
 // delivery-level dedupe (money handlers keep their own state guards too).
 function stripeEventRegistry() { if (!Array.isArray(db.stripeEventIds)) db.stripeEventIds = []; return db.stripeEventIds; }
+// v123 STABILITY: the failed-webhook store. A well-signed event whose
+// processing threw is kept here (id, type, raw body, error, time) so it
+// is VISIBLE (system health line + GET /api/admin/stripe/webhook-failed)
+// and REPLAYABLE from the admin once the cause is fixed — instead of
+// dying in a 500 retry loop that gets the endpoint disabled. Capped at
+// 50, oldest drop first. Recording a failure also UNMARKS the event id
+// in the dedupe registry (handleStripeEvent marks it seen on entry),
+// so a replay genuinely reprocesses it instead of no-oping.
+function stripeFailedEvents() { if (!Array.isArray(db.stripeFailedEvents)) db.stripeFailedEvents = []; return db.stripeFailedEvents; }
+let lastWebhookFailAlertAt123 = 0;
+function recordFailedStripeEvent123(event, raw, message) {
+  const store = stripeFailedEvents();
+  const entry = { id: (event && event.id) || '', type: (event && event.type) || '', at: new Date().toISOString(), error: String(message || '').slice(0, 300), raw: String(raw || '').slice(0, 20000) };
+  store.push(entry);
+  if (store.length > 50) store.splice(0, store.length - 50);
+  if (entry.id) { const reg = stripeEventRegistry(); const ix = reg.indexOf(entry.id); if (ix >= 0) reg.splice(ix, 1); }
+  try { audit(null, 'stripe.webhook_handler_failed', entry.id, (entry.type || 'unparseable event') + ' — ' + entry.error); } catch (e) {}
+  const now123 = Date.now();
+  if (now123 - lastWebhookFailAlertAt123 > 3600e3) { lastWebhookFailAlertAt123 = now123; notifyAdmins('payment', '⚠️ A Stripe webhook event failed to process (' + (entry.type || 'unparseable body') + ') — Stripe was answered 200 so the endpoint stays alive, and the event was recorded for replay in the admin.'); }
+}
 // v101 (M4): a completed checkout session is not necessarily a PAID one.
 // 'paid' = money collected; 'no_payment_required' = nothing was due
 // (a free-month trial's $0 first charge). Anything else (notably
@@ -4475,7 +4569,7 @@ async function handleStripeEvent(event) {
     // v44 pay-in-full PIs (menu orders + admin carts): the confirm
     // endpoints record these synchronously; this webhook is the backup
     // and reconciles idempotently if a confirm call never landed.
-    if (type === 'payment_intent.succeeded' && obj.metadata && (obj.metadata.kind === 'menu-order' || obj.metadata.kind === 'cart-order' || obj.metadata.kind === 'cart-checkout' || obj.metadata.kind === 'cart-checkout-hosted')) {
+    if (type === 'payment_intent.succeeded' && obj.metadata && (obj.metadata.kind === 'menu-order' || obj.metadata.kind === 'cart-order' || obj.metadata.kind === 'cart-checkout' || obj.metadata.kind === 'cart-checkout-hosted' || obj.metadata.kind === 'cart-link-embedded')) {
       if (obj.metadata.kind === 'menu-order' && obj.metadata.requestId) {
         const r = db.requests.find(x => x.id === obj.metadata.requestId);
         if (r) {
@@ -4504,6 +4598,13 @@ async function handleStripeEvent(event) {
         // door (its session-webhook + confirm twins are no-ops after).
         const pc = cartCheckoutsOf().find(x => x.id === obj.metadata.checkoutId);
         if (pc && !pc.superseded) { settleCartCheckout(pc, obj); save(); }
+      } else if (obj.metadata.kind === 'cart-link-embedded' && obj.metadata.checkoutId) {
+        // v124: the embedded cart-page PI — the backup recorder when
+        // the page's confirm call never lands (tab closed after
+        // paying). Same settle the confirm endpoint uses; idempotent.
+        const pc = cartCheckoutsOf().find(x => x.id === obj.metadata.checkoutId);
+        if (pc && !pc.superseded) { settleCartLinkEmbedded(pc, obj); save(); }
+        else if (!pc) console.error('stripe webhook: cart-link-embedded PI ' + obj.id + ' names unknown checkout ' + obj.metadata.checkoutId + ' — payment NOT recorded'); // never a silent drop
       }
       return;
     }
@@ -5514,6 +5615,7 @@ function cartPageHtml(c, user, langOverride, notice) {
       refundLine: 'You pay a booking deposit today to book your job ($50 on jobs up to $300; 40% on jobs over $300); the rest is due when the work is done — right here on this same link. If you cancel before a technician is dispatched, everything you paid comes back; after dispatch, $75 is non-refundable and the rest comes back to you.',
       refundLineFull: 'This cart charges everything up front: the full total is due today, so no balance is due later. If you cancel before a technician is dispatched, everything you paid comes back; after dispatch, $75 is non-refundable and the rest comes back to you.',
       working: 'Working…', joining: 'Starting your membership…', processing: 'Processing payment…',
+      cardLoading: 'Loading the secure card form…', failH: '⚠️ Your payment was NOT completed', failBody: "Nothing was charged to your card. The card form could not load on this page — you can finish instead on Stripe's secure page:", failBtn: "Pay on Stripe's secure page",
       errName: 'Add your name.', errEmail: 'Add a valid email.', errAddr: 'Add the service address.',
       errPass: 'Create a password (8+ characters) — it is your account for this order and your membership.', errSignup: 'could not create your account',
       errLogin: 'That email already has an account — type its password above to log in and join.', errMemberFail: 'membership signup failed',
@@ -5567,6 +5669,7 @@ function cartPageHtml(c, user, langOverride, notice) {
       refundLine: 'Hoy pagas un anticipo para agendar tu trabajo ($50 en trabajos de hasta $300; 40% si pasan de $300); el resto se paga al terminar — aquí mismo, en este mismo link. Si cancelas antes de que salga un técnico, te devolvemos todo lo pagado; después de que salga, $75 no son reembolsables y el resto regresa a ti.',
       refundLineFull: 'Hoy pagas el total completo — este carrito cobra todo por adelantado, así que no queda saldo pendiente. Si cancelas antes de que salga un técnico, te devolvemos todo lo pagado; después de que salga, $75 no son reembolsables y el resto regresa a ti.',
       working: 'Procesando…', joining: 'Activando tu membresía…', processing: 'Procesando el pago…',
+      cardLoading: 'Cargando el formulario seguro de tarjeta…', failH: '⚠️ Tu pago NO se completó', failBody: 'No se hizo ningún cargo a tu tarjeta. El formulario de tarjeta no pudo cargar en esta página — puedes terminar en cambio en la página segura de Stripe:', failBtn: 'Pagar en la página segura de Stripe',
       errName: 'Agrega tu nombre.', errEmail: 'Agrega un correo válido.', errAddr: 'Agrega la dirección del servicio.',
       errPass: 'Crea una contraseña (8+ caracteres) — es tu cuenta para esta orden y tu membresía.', errSignup: 'no se pudo crear tu cuenta',
       errLogin: 'Ese correo ya tiene una cuenta — escribe su contraseña arriba para entrar y unirte.', errMemberFail: 'la membresía no se pudo activar',
@@ -5800,21 +5903,39 @@ function cartPageHtml(c, user, langOverride, notice) {
     + '<label style="' + lbl + '"><span data-i18n="email">' + S.email + '</span><input id="cEmail" type="email" autocomplete="email" value="' + escMail(user ? user.email : '') + '" style="' + inp + '"></label>'
     + '<label style="' + lbl + '"><span data-i18n="address">' + S.address + '</span><input id="cAddr" autocomplete="street-address" value="' + escMail(user ? (user.serviceAddress || '') : '') + '" style="' + inp + '"></label>'
     + '<label style="' + lbl + '"><span data-i18n="city">' + S.city + '</span><input id="cCity" autocomplete="address-level2" style="' + inp + '"></label>'
-    + '<h3 style="margin-bottom:2px;font-size:18px;font-weight:800" data-i18n="whenH">' + S.whenH + '</h3>'
+    // v124 (Gabriel, 2026-12-04): the When block belongs to BOOKINGS
+    // (estimates + deposit carts). A payFull cart is an INVOICE — work
+    // already done — so it renders NO date/time fields at all.
+    + (fullPay115 ? '' : '<h3 style="margin-bottom:2px;font-size:18px;font-weight:800" data-i18n="whenH">' + S.whenH + '</h3>'
     + '<p style="color:#a49d93;font-size:13px;margin-top:0" data-i18n="whenNote">' + S.whenNote + '</p>'
     + '<div style="display:flex;gap:10px;flex-wrap:wrap"><label style="flex:1;min-width:150px;font-size:14px;color:#a49d93"><span data-i18n="prefDate">' + S.prefDate + '</span><input id="cDate" type="date" style="' + inp + '"></label>'
     + '<label style="flex:1;min-width:150px;font-size:14px;color:#a49d93"><span data-i18n="timeWindow">' + S.timeWindow + '</span><select id="cWin" style="' + inp + '"><option value="ASAP — first available" data-i18n="optAsap">' + S.optAsap + '</option><option value="Morning (8am–12pm)" data-i18n="optMorning">' + S.optMorning + '</option><option value="Afternoon (12pm–5pm)" data-i18n="optAfternoon">' + S.optAfternoon + '</option><option value="Evening (5pm–8pm)" data-i18n="optEvening">' + S.optEvening + '</option></select></label></div>'
-    + '<label style="' + lbl + '"><span data-i18n="whenExtra">' + S.whenExtra + '</span><input id="cWhenText" data-i18n-ph="whenPh" placeholder="' + S.whenPh + '" style="' + inp + '"></label>'
+    + '<label style="' + lbl + '"><span data-i18n="whenExtra">' + S.whenExtra + '</span><input id="cWhenText" data-i18n-ph="whenPh" placeholder="' + S.whenPh + '" style="' + inp + '"></label>')
     + joinBlock
     + '<h3 style="margin-bottom:2px;font-size:18px;font-weight:800" data-i18n="paymentH">' + S.paymentH + '</h3>'
     + '<button id="payBtn" style="background:#e42535;color:#fff;border:0;border-radius:14px;padding:14px 28px;font-weight:700;font-size:17px;cursor:pointer;width:100%;margin-top:12px">' + fillS(fullPay115 ? S.payFullBtn : S.payBtn, { amt: usd(splitStart100.depositCents / 100) }) + '</button>'
     + '<p id="payMsg" style="color:#a49d93"></p>'
+    // v124: the embedded card form (Stripe Payment Element mounts
+    // here, on THIS page) + the hard failure banner. Both start
+    // hidden; the pay script reveals exactly one path — the mounted
+    // card form, or the banner with the hosted fallback button.
+    // NOTHING on this page may look like success: the only success
+    // render is the server-side paid view after a verified payment.
+    + '<div id="cardBox" style="display:none;margin-top:12px"><p id="cardLoading" style="color:#a49d93;font-size:14px" data-i18n="cardLoading">' + S.cardLoading + '</p><div id="cardElement" style="background:#1b1b1f;border:1px solid #33333b;border-radius:14px;padding:14px"></div>'
+    + '<button id="cardPayBtn" style="background:#e42535;color:#fff;border:0;border-radius:14px;padding:14px 28px;font-weight:700;font-size:17px;cursor:pointer;width:100%;margin-top:12px">' + fillS(fullPay115 ? S.payFullBtn : S.payBtn, { amt: usd(splitStart100.depositCents / 100) }) + '</button>'
+    + '<p id="cardMsg" style="color:#ff8f8f"></p></div>'
+    + '<div id="payFailBanner" style="display:none;background:#2a0d10;border:2px solid #e42535;border-radius:16px;padding:18px;margin-top:14px">'
+    + '<div style="font-size:19px;font-weight:800" data-i18n="failH">' + S.failH + '</div>'
+    + '<p style="font-size:15px;margin:8px 0" data-i18n="failBody">' + S.failBody + '</p>'
+    + '<button id="payFallbackBtn" style="background:#e42535;color:#fff;border:0;border-radius:14px;padding:14px 28px;font-weight:700;font-size:16px;cursor:pointer;width:100%"><span data-i18n="failBtn">' + S.failBtn + '</span></button>'
+    + '<p id="payFailRef" style="color:#a49d93;font-size:12px;margin:8px 0 0"></p></div>'
     + '<p id="joinOrderNote" data-i18n="joinOrderNote" style="display:none;color:#a49d93;font-size:13.5px;margin:2px 0 0">' + S.joinOrderNote + '</p>'
     + '<p style="color:#a49d93;font-size:13px" data-i18n="' + (fullPay115 ? 'refundLineFull' : 'refundLine') + '">' + (fullPay115 ? S.refundLineFull : S.refundLine) + '</p>'
     + '<p style="color:#a49d93;font-size:13px" data-i18n="matVarNote">' + S.matVarNote + '</p>'
     + '</div>'
     + '<div id="cartDone" style="display:none"></div>'
     + '<script>var CART_ID=' + jsonScript(c.id) + ', LIST_C=' + Math.round(c.listTotal * 100) + ', MEMBER_C=' + Math.round(c.memberTotal * 100) + ', LIST_S=' + jsonScript(usd(c.listTotal)) + ', MEMBER_S=' + jsonScript(usd(c.memberTotal)) + ', SAVE_S=' + jsonScript(usd(savings)) + ';'
+    + 'var STRIPE_PK=' + jsonScript(process.env.STRIPE_PUBLISHABLE_KEY || '') + ';' // v124: publishable key rendered server-side — the embedded form never waits on a config fetch (v80.1 CFG-stage lesson)
     + 'var DEP_L=' + splitL100.depositCents + ', DEP_M=' + splitM100.depositCents + ', BAL_L=' + splitL100.balanceCents + ', BAL_M=' + splitM100.balanceCents + ', PAY_FULL=' + (fullPay115 ? 'true' : 'false') + ';'
     + 'var memberApplied=' + (sessionMember ? 'true' : 'false') + ', joinPreview=false, loggedIn=' + (user ? 'true' : 'false') + ', FREE_MONTH=' + (hcFreeMonth ? 'true' : 'false') + ';'
     + 'function $(i){return document.getElementById(i);} function val(i){return $(i).value.trim();} function fmt(c){return "$"+(c/100).toFixed(2);}'
@@ -5830,7 +5951,7 @@ function cartPageHtml(c, user, langOverride, notice) {
     + 'if($("cJoin")){ $("cJoin").addEventListener("change",function(){ syncJoinPreview(); var pp=$("planPicker"); if(pp) pp.style.display=this.checked?"block":"none"; $("joinPassRow").style.display=(!loggedIn && this.checked)?"block":"none"; renderAmounts(); }); }'
     + 'document.querySelectorAll("input[name=cPlan]").forEach(function(r){ r.addEventListener("change",function(){ syncJoinPreview(); renderAmounts(); }); });'
     + 'if($("cEmail")){ $("cEmail").addEventListener("blur",function(){ if(memberApplied) return; var em=val("cEmail"); if(!/.+@.+\\..+/.test(em)) return; jpost("/api/carts/"+CART_ID+"/member-check",{email:em}).then(function(o){ if(o.ok && o.d.member) applyMemberUi(); }).catch(function(){}); }); }'
-    + 'function buildWhen(){ var parts=[]; var d=$("cDate").value; var w=$("cWin").value; var t=val("cWhenText"); if(d) parts.push(d); if(w) parts.push(w); if(t) parts.push(t); return parts.join(" · ")||"ASAP — first available"; }'
+    + 'function buildWhen(){ var dEl=$("cDate"), wEl=$("cWin"), tEl=$("cWhenText"); if(!dEl || !wEl) return ""; var parts=[]; var d=dEl.value; var w=wEl.value; var t=tEl?val("cWhenText"):""; if(d) parts.push(d); if(w) parts.push(w); if(t) parts.push(t); return parts.join(" · ")||"ASAP — first available"; }'
     // v54: joining needs an app account BEFORE Stripe (the Checkout
     // session is created for that account server-side) — same signup /
     // login the page always did, minus the old in-page card step.
@@ -5840,12 +5961,13 @@ function cartPageHtml(c, user, langOverride, notice) {
     + ' if(su.status!==201 && su.status!==409){ var sd=await su.json().catch(function(){return{};}); throw new Error(sd.error||T("errSignup")); }'
     + ' var lr=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:val("cEmail"),password:pw})});'
     + ' if(!lr.ok) throw new Error(T("errLogin")); loggedIn=true; }'
-    // v54: payment AND the HomeCare join both happen on Stripe-hosted
-    // Checkout now (redirect) — no card ever renders on this page, so a
-    // blocked Stripe.js can no longer strand the customer. The server
-    // decides join-vs-pay and the exact amount; this page just follows
-    // the URL it is handed, and Stripe sends the customer back here.
-    + '$("payBtn").onclick=async function(){ var m=$("payMsg"); var btn=$("payBtn"); function fail(t){ m.textContent=t; btn.disabled=false; renderAmounts(); }'
+    // v54→v124: the JOIN still happens on Stripe-hosted Checkout
+    // (payHostedFlow below — a subscription + trial cannot ride a
+    // bare PaymentIntent). The plain PAY step is embedded since v124
+    // (payEmbeddedFlow): the server still decides the exact amount;
+    // only the card form's home changed, from Stripe's page to this
+    // one. payHostedFlow also remains the failure fallback door.
+    + 'async function payHostedFlow(){ var m=$("payMsg"); var btn=$("payBtn"); function fail(t){ m.textContent=t; btn.disabled=false; renderAmounts(); }'
     + ' if(!val("cName")) return fail(T("errName")); if(!/.+@.+\\..+/.test(val("cEmail"))) return fail(T("errEmail")); if(!val("cAddr")) return fail(T("errAddr"));'
     + ' btn.disabled=true; btn.textContent=T("working"); m.textContent="";'
     + ' try{'
@@ -5855,7 +5977,48 @@ function cartPageHtml(c, user, langOverride, notice) {
     + ' var o=await jpost("/api/carts/"+CART_ID+"/checkout",{name:val("cName"),phone:val("cPhone"),email:val("cEmail"),address:val("cAddr"),city:val("cCity"),when:buildWhen(),join:wantJoin,plan:wantJoin?selPlan():"",lang:LANG});'
     + ' if(!o.ok || !o.d.url) throw new Error((o.d && o.d.error)||T("errPay"));'
     + ' location.href=o.d.url;'
-    + ' }catch(e){ fail(e.message); } };'
+    + ' }catch(e){ fail(e.message); } }'
+    // v124 embedded machinery: Stripe.js loads through a timed
+    // injector (v80's lesson — a stuck load must FAIL, never hang);
+    // the publishable key rides in the page (no CFG fetch stage);
+    // every failure paints the hard banner with a stage ref and the
+    // hosted fallback button. The card data only ever lives inside
+    // Stripe's iframe; this page sees a clientSecret and a PI id.
+    + 'var stripeObj124=null, elements124=null, embeddedCtx124=null, embeddedDone124=false;'
+    + 'function loadStripeJs124(ms){ return new Promise(function(resolve){ if(typeof Stripe!=="undefined"){ resolve(true); return; } var done=false; function fin(ok){ if(done) return; done=true; resolve(!!ok && typeof Stripe!=="undefined"); } try{ var s=document.createElement("script"); s.src="https://js.stripe.com/v3/"; s.onload=function(){ fin(true); }; s.onerror=function(){ fin(false); }; document.head.appendChild(s); }catch(e){ fin(false); } setTimeout(function(){ fin(typeof Stripe!=="undefined"); }, ms||10000); }); }'
+    + 'function showPayFail124(stage,msg){ var cb=$("cardBox"); if(cb) cb.style.display="none"; var b=$("payFailBanner"); if(b) b.style.display="block"; var r=$("payFailRef"); if(r) r.textContent=(stage?("ref: "+stage):"")+(msg?(" — "+msg):""); var pb=$("payBtn"); if(pb){ pb.style.display=""; pb.disabled=false; renderAmounts(); } var pm=$("payMsg"); if(pm) pm.textContent=""; }'
+    + 'async function payEmbeddedFlow(){ var m=$("payMsg"); var btn=$("payBtn"); function fail(t){ m.textContent=t; btn.disabled=false; renderAmounts(); }'
+    + ' if(!val("cName")) return fail(T("errName")); if(!/.+@.+\\..+/.test(val("cEmail"))) return fail(T("errEmail")); if(!val("cAddr")) return fail(T("errAddr"));'
+    + ' btn.disabled=true; btn.textContent=T("working"); m.textContent="";'
+    + ' var o=null; try{ o=await jpost("/api/carts/"+CART_ID+"/embedded-checkout",{name:val("cName"),phone:val("cPhone"),email:val("cEmail"),address:val("cAddr"),city:val("cCity"),when:buildWhen(),join:false,plan:"",lang:LANG}); }catch(e){ showPayFail124("NET",(e&&e.message)||""); return; }'
+    + ' if(!o || !o.ok || !o.d || !o.d.clientSecret){ showPayFail124("PI",(o&&o.d&&o.d.error)||T("errPay")); return; }'
+    + ' embeddedCtx124=o.d;'
+    + ' if(!STRIPE_PK){ showPayFail124("CFG"); return; }'
+    + ' var okJs=await loadStripeJs124(10000); if(!okJs){ showPayFail124("JS"); return; }'
+    + ' try{ stripeObj124=Stripe(STRIPE_PK); elements124=stripeObj124.elements({clientSecret:o.d.clientSecret,appearance:{theme:"night",variables:{colorPrimary:"#e42535",borderRadius:"12px"}}}); }catch(e){ showPayFail124("INIT"); return; }'
+    + ' var cb=$("cardBox"); cb.style.display="block"; btn.style.display="none";'
+    + ' var pe=null; try{ pe=elements124.create("payment"); }catch(e){ showPayFail124("INIT"); return; }'
+    + ' var ready124=false; pe.on("ready",function(){ ready124=true; var cl=$("cardLoading"); if(cl) cl.style.display="none"; });'
+    + ' pe.on("loaderror",function(){ if(!embeddedDone124) showPayFail124("MOUNT"); });'
+    + ' try{ pe.mount($("cardElement")); }catch(e){ showPayFail124("MOUNT"); return; }'
+    + ' setTimeout(function(){ if(!ready124 && !embeddedDone124 && $("cardBox").style.display!=="none") showPayFail124("MOUNT"); },15000);'
+    + ' var cpb=$("cardPayBtn"); if(cpb) cpb.textContent=(PAY_FULL?T("payFullBtn"):T("payBtn")).replace("{amt}",fmt(Math.round(Number(o.d.amount||0)*100)));'
+    + ' if(cb.scrollIntoView) cb.scrollIntoView({behavior:"smooth",block:"center"}); }'
+    + '$("cardPayBtn").onclick=async function(){ var cm=$("cardMsg"); var b=this; if(!stripeObj124 || !elements124 || !embeddedCtx124) return; b.disabled=true; cm.textContent=""; $("payMsg").textContent=T("processing");'
+    + ' try{ var res=await stripeObj124.confirmPayment({elements:elements124,redirect:"if_required",confirmParams:{return_url:location.href.split("?")[0]+"?embeddedReturn=1&checkoutId="+embeddedCtx124.checkoutId}});'
+    + ' if(res && res.error){ cm.textContent=(res.error.message||T("errPay")); b.disabled=false; $("payMsg").textContent=""; return; }'
+    + ' var pi=res && res.paymentIntent; if(!pi || pi.status!=="succeeded"){ cm.textContent=T("errPay"); b.disabled=false; $("payMsg").textContent=""; return; }'
+    + ' var o=await jpost("/api/carts/"+CART_ID+"/embedded-confirm",{checkoutId:embeddedCtx124.checkoutId,paymentIntentId:pi.id});'
+    + ' if(!o || !o.ok){ showPayFail124("CONFIRM",(o&&o.d&&o.d.error)||T("errConfirm")); return; }'
+    + ' embeddedDone124=true; location.href="/cart/"+CART_ID;'
+    + ' }catch(e){ cm.textContent=(e&&e.message)||T("errPay"); b.disabled=false; $("payMsg").textContent=""; } };'
+    + '$("payBtn").onclick=function(){ var wantJoin=!!($("cJoin") && $("cJoin").checked && !memberApplied); if(wantJoin){ payHostedFlow(); } else { payEmbeddedFlow(); } };'
+    + 'var fbBtn=$("payFallbackBtn"); if(fbBtn) fbBtn.onclick=function(){ var b=$("payFailBanner"); if(b) b.style.display="none"; var pb=$("payBtn"); if(pb) pb.style.display=""; payHostedFlow(); };'
+    // A redirect-based return (3DS bank page) lands back here with
+    // ?embeddedReturn=1: the server verifies + settles, then the page
+    // reloads into the server's own state render either way — the
+    // flag alone never paints a success.
+    + 'try{ var q124=new URLSearchParams(location.search); if(q124.get("embeddedReturn")==="1" && q124.get("checkoutId")){ jpost("/api/carts/"+CART_ID+"/embedded-confirm",{checkoutId:q124.get("checkoutId"),paymentIntentId:q124.get("payment_intent")||""}).then(function(){ location.href="/cart/"+CART_ID; }).catch(function(){ location.href="/cart/"+CART_ID; }); } }catch(e){}'
     + '</scr' + 'ipt>'
     + foot;
 }
@@ -6185,6 +6348,11 @@ function serverCartTotals(items, isMember) {
 //  - the +$25 travel charge is NEVER added or promised (Gabriel decides
 //    it case by case at the final payment — spec 2.4);
 //  - concrete is NEVER a menu price: it always escalates (spec 2.7);
+//  - holiday-lights installs are PHOTO-FIRST (v122, Gabriel 2026-11-27):
+//    never a flat quote sight-unseen — standard rooflines start at the
+//    menu price, steep roofs and peaks are priced BY ZONE by Gabriel
+//    from the photo (the Becky / American Canyon rule); take-downs are
+//    NOT this flow and keep their normal handling;
 //  - estimate-route work, > $1,000, complaints, out-of-coverage and
 //    "talk to a person" escalate with the 6 capture points of spec 5;
 //  - escalation NEVER promises a response time or hour — the promise is
@@ -6333,6 +6501,14 @@ const ASSISTANT_T = {
   fallback: { en: 'Let me get you to the right place. We do carpentry, electrical, plumbing, yard work and mobile mechanic work. Tell me what\'s going on in your own words — for example "it leaks under the sink" — or send a photo and I\'ll route it.', es: 'Déjame llevarte al lugar correcto. Hacemos carpintería, electricidad, plomería, jardinería y mecánica. Dime qué pasa en tus palabras — por ejemplo "se moja abajo del sink" — o manda una foto y lo enruto.' }
 };
 function assistantEscalationReply(s) { return ASSISTANT_T.escalation[s.lang] + ' ' + ASSISTANT_T.askDetails[s.lang]; }
+function assistantLightsReply(s) {
+  // v122: the starting prices are read live from SERVER_MENU, like every
+  // other assistant quote — if the catalog changes, this text follows.
+  const one = SERVER_MENU['holiday-lights'] ? SERVER_MENU['holiday-lights'].p : 215;
+  const two = SERVER_MENU['holiday-lights-two-story'] ? SERVER_MENU['holiday-lights-two-story'].p : 295;
+  if (s.lang === 'es') return 'Las luces navideñas se cotizan con una foto de tu casa — así el precio queda exacto. Para un techo estándar, trabajando desde la escalera, la instalación empieza en $' + one + ' de una planta y $' + two + ' de dos plantas — solo mano de obra, tú pones las luces. Los techos inclinados y los picos se cotizan por zonas cuando Gabriel ve la foto, para que nunca pagues precio plano por un techo que no es plano. Manda una foto del frente de tu casa aquí mismo con el botón de la cámara (es gratis), llena tu nombre, teléfono y dirección, y toca «Mandárselo a Gabriel» — él te confirma tu precio exacto personalmente. Su atención es de lunes a sábado.';
+  return 'Holiday lights are priced from a photo of your house — that\'s how the price stays exact. For a standard roofline, working from a ladder, installs start at $' + one + ' for one story and $' + two + ' for two stories — labor only, you supply the lights. Steep roofs and peaks are priced by zone once Gabriel sees the photo, so you never pay a flat price for a roof that isn\'t flat. Send a photo of the front of your house right here with the camera button (it\'s free), fill in your name, phone and address, and tap "Send it to Gabriel" — he\'ll confirm your exact price personally. His attention runs Monday to Saturday.';
+}
 function assistantQuoteText(s, q) {
   const route = ASSISTANT_ROUTES.find(r => r.id === q.serviceId);
   const name = route ? (s.lang === 'es' ? route.nameEs : route.nameEn) : q.serviceId;
@@ -6381,6 +6557,16 @@ function assistantHandleMessage(s, rawText) {
   const cls = assistantClassify(text);
   if (cls) { s.pendingEscalation = cls.reason; return { reply: assistantEscalationReply(s), action: 'escalate', reason: cls.reason }; }
   if (/asap|same day|hoy mismo|urgent|urgente|emergency|emergencia/.test(t)) s.asap = true;
+  // v122 (Gabriel, 2026-11-27): holiday-lights installs are photo-first.
+  // A flat quote sight-unseen is how a steep roof gets sold at a standard
+  // price (Becky). Lights intent routes to Gabriel WITH the house photo;
+  // the reply frames the standard-roofline starting prices from the menu
+  // and the client form opens on the escalate action, so the case lands
+  // in admin with the photo attached. Take-downs are NOT this flow.
+  if (!/take ?down|takedown|remove|quitar|retirar|bajar|desinstalar/.test(t) && /christmas lights|holiday lights|xmas lights|roofline lights|permanent lights|permanent outdoor lights|govee|luces de navidad|luces navidenas|hang my lights|hang the lights|put up my lights|put up the lights|poner las luces|poner mis luces|instalar las luces|colgar las luces/.test(t)) {
+    s.pendingEscalation = 'lights_photo_quote';
+    return { reply: assistantLightsReply(s), action: 'escalate', reason: 'lights_photo_quote' };
+  }
   if (/price|how much|cuesta|cuanto|precio|cost|cotiz|quote/.test(t) || true) {
     const found = assistantRoute(text);
     if (found && found.route) {
@@ -6734,6 +6920,11 @@ const ALLOWED_ORIGINS = ['https://generalhandymans.app', 'https://www.generalhan
 // inside a handler must LOG and answer 500, never terminate the process
 // (Node ≥15 kills the process on unhandled rejections by default).
 process.on('unhandledRejection', e => { console.error('unhandledRejection (process kept alive):', (e && e.message) || e); });
+// v123 STABILITY: the missing twin — a synchronous throw in a timer or
+// callback had NO net, so it killed the process (Render restart = cold
+// start = the webhook timeouts Stripe kept reporting). Same discipline
+// as v80.7 fix #1: log it and keep serving.
+process.on('uncaughtException', e => { console.error('uncaughtException (process kept alive):', (e && e.message) || e); });
 // v111: the branded 404 for unknown WEB paths (a human followed a stale
 // link — old texts, the retired subdomain's URLs, printed material). Dark
 // brand page: cap logo, bilingual not-found, the menu and the phone.
@@ -9183,6 +9374,35 @@ async function handleRequest(req, res) {
     stripeHealthCache = { at: hNow, body: hBody };
     return send(res, 200, Object.assign({}, hBody, { cached: false, ageSec: 0 }));
   }
+  // v123 STABILITY: failed-webhook visibility + replay (admin only).
+  // The list never leaks raw bodies; replay re-runs the stored bodies
+  // through handleStripeEvent and clears the ones that now succeed.
+  if (p === '/api/admin/stripe/webhook-failed' && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    return send(res, 200, { failed: stripeFailedEvents().map(e => ({ id: e.id, type: e.type, at: e.at, error: e.error })) });
+  }
+  if (p === '/api/admin/stripe/webhook-replay' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const store123 = stripeFailedEvents();
+    let replayed123 = 0, stillFailing123 = 0;
+    for (const entry123 of store123.slice()) {
+      if (!entry123.raw) { stillFailing123++; continue; }
+      try {
+        const ev123 = JSON.parse(entry123.raw);
+        await handleStripeEvent(ev123);
+        store123.splice(store123.indexOf(entry123), 1);
+        replayed123++;
+      } catch (e) {
+        entry123.error = String((e && e.message) || e).slice(0, 300);
+        entry123.at = new Date().toISOString();
+        if (entry123.id) { const reg123 = stripeEventRegistry(); const ix123 = reg123.indexOf(entry123.id); if (ix123 >= 0) reg123.splice(ix123, 1); } // a still-failing event stays unconsumed, so the next replay can retry it
+        stillFailing123++;
+      }
+    }
+    audit(user, 'stripe.webhook_replay', '', replayed123 + ' replayed OK, ' + stillFailing123 + ' still failing');
+    save();
+    return send(res, 200, { ok: true, replayed: replayed123, stillFailing: stillFailing123, remaining: store123.length });
+  }
   if (p === '/api/stripe/checkout' && req.method === 'POST') {
     if (checkoutCreateBlocked(req)) return send(res, 429, { error: 'too many checkout attempts — try again in a few minutes' }); // v101 (M20)
     const b = await readBody(req);
@@ -10434,6 +10654,7 @@ async function handleRequest(req, res) {
       // same way, so settleCartPayment converts it paid in full
       // through the very same stamped-split branch.
       const split = cartSplit(c, totalCents);
+      await supersedeCartLinkEmbedded(c); // v124: opening the hosted door retires a live embedded checkout for this cart (cross-rail doctrine)
       const s = await createCheckoutSession('cart-order', { id: (user && user.id) || '', email: cust.email }, {
         amountCents: split.depositCents,
         cartId: c.id,
@@ -10448,6 +10669,106 @@ async function handleRequest(req, res) {
       save();
       return send(res, 200, { next: 'pay', url: s.url, amount: split.depositCents / 100, deposit: split.depositCents / 100, balance: split.balanceCents / 100, total: totalCents / 100, memberApplied: c.memberApplied });
     } catch (e) { console.error('cart checkout failed', e.message); save(); return send(res, 502, { error: 'payment service error — try again in a minute' }); }
+  }
+  // ---------- v124: EMBEDDED checkout for the public cart page ----------
+  // The plain pay step WITHOUT leaving Gabriel's page: this endpoint
+  // validates exactly like the hosted handler above, computes the
+  // amount due today ITSELF (cartSplit — deposit law / payFull total),
+  // stamps the split on the cart (c.pendingDeposit, the same stamp the
+  // hosted door settles against) and on a pending-checkout snapshot,
+  // and creates the PaymentIntent the page's Payment Element confirms
+  // against. The JOIN never rides here (b.join is refused): a
+  // subscription + trial stays on the hosted door, per Gabriel's scope.
+  const cartEmbeddedMatch = p.match(/^\/api\/carts\/([\w-]+)\/embedded-checkout$/);
+  if (cartEmbeddedMatch && req.method === 'POST') {
+    if (checkoutCreateBlocked(req)) return send(res, 429, { error: 'too many checkout attempts — try again in a few minutes' }); // v101 (M20)
+    const c = cartsOf().find(x => x.id === cartEmbeddedMatch[1]);
+    if (workerSessionBlocked(user)) return send(res, 403, { code: 'WORKER_BLOCKED', error: 'technician sessions cannot use customer checkout' }); // v79 P0-2
+    if (!c) return send(res, 404, { error: 'cart not found' });
+    const b = await readBody(req);
+    const cartLang124 = (b && (b.lang === 'es' || b.lang === 'en')) ? b.lang : (c.lang === 'es' ? 'es' : 'en');
+    if (c.status === 'paid') {
+      const linkedReq124 = c.requestId ? db.requests.find(x => x.id === c.requestId) : null;
+      if ((c.payment && c.payment.balanceVoid) || orderBalanceDead(linkedReq124)) return send(res, 400, { error: ORDER_DEAD_MSG[cartLang124] || ORDER_DEAD_MSG.en });
+      return send(res, 400, { error: 'this cart is already paid' });
+    }
+    if (c.status === 'cancelled') return send(res, 400, { error: 'this cart was cancelled — contact the Team' });
+    if (b && b.join === true) return send(res, 400, { error: 'membership signup uses the hosted checkout', useHosted: true });
+    const cust = { name: cleanText(b.name, 80), phone: cleanText(b.phone, 40), email: cleanText(b.email, 160).toLowerCase(), address: cleanText(b.address, 300), city: cleanText(b.city, 80), when: cleanText(b.when, 200) };
+    if (!cust.name) return send(res, 400, { error: 'your name is required' });
+    if (!/.+@.+\..+/.test(cust.email)) return send(res, 400, { error: 'a valid email is required' });
+    if (!cust.address) return send(res, 400, { error: 'the service address is required' });
+    if (!stripeReady()) return send(res, 400, { error: 'online payments are not connected yet — text/call (707) 862-3773 to book' });
+    c.customer = cust;
+    const memberUser = cartMemberUserFor(user, cust.email);
+    c.memberApplied = !!memberUser;
+    const totalCents = Math.round((c.memberApplied ? c.memberTotal : c.listTotal) * 100);
+    if (!(totalCents > 0)) { save(); return send(res, 400, { error: 'nothing to pay on this cart' }); }
+    const split = cartSplit(c, totalCents); // the cart-side twin of dueSplitForItems: payFull -> full total; else the deposit law
+    try {
+      await supersedeCartLinkEmbedded(c); // a retry replaces the previous embedded attempt (its PI is canceled at Stripe)
+      // Cross-rail doctrine (v80.1): a hosted session already opened
+      // for this cart is expired when it still can be; one Stripe has
+      // already completed stays settleable through its own doors.
+      if (c.paySessionId) {
+        try { const ex = await stripeApi('/checkout/sessions/' + encodeURIComponent(c.paySessionId) + '/expire', {}); if (ex && ex.status === 'expired') { delete c.paySessionId; delete c.pendingJoin; delete c.joinSessionId; c.joinPending = false; } } catch (e) { /* already complete: stays settleable */ }
+      }
+      const pc = {
+        id: id('CCK'), cartId: c.id, userId: memberUser ? memberUser.id : (user ? user.id : ''),
+        customerName: cust.name, customerEmail: cust.email, customerPhone: cust.phone,
+        address: cust.address, city: cust.city, when: cartPayFull(c) ? '' : cust.when, notes: '',
+        isMember: !!memberUser, joinedMembership: false, source: c.source || null,
+        items: (c.items || []).map(it => ({ serviceId: it.serviceId || '', name: it.name, qty: it.qty, unitPrice: c.memberApplied ? (it.memberUnit != null ? it.memberUnit : it.unitPrice) : it.unitPrice, extras: it.extras || [] })),
+        totals: { list: c.listTotal, member: c.memberTotal, due: totalCents / 100 },
+        payFull: cartPayFull(c), embeddedKind: 'pay', expectCents: split.depositCents,
+        pi: '', requestId: '', createdAt: new Date().toISOString()
+      };
+      cartCheckoutsOf().push(pc);
+      c.pendingDeposit = { totalCents, depositCents: split.depositCents, balanceCents: split.balanceCents, memberApplied: c.memberApplied };
+      c.embeddedCheckoutId = pc.id;
+      save();
+      const pi = await stripeApi('/payment_intents', {
+        amount: String(split.depositCents),
+        currency: 'usd',
+        description: cartPayFull(c) ? 'Cart order — paid in full — General Handyman Solutions' : 'Cart order — booking deposit — General Handyman Solutions',
+        'metadata[checkoutId]': pc.id, 'metadata[kind]': 'cart-link-embedded', 'metadata[cartId]': c.id,
+        'automatic_payment_methods[enabled]': 'true', 'automatic_payment_methods[allow_redirects]': 'never'
+      });
+      pc.pi = pi.id;
+      save();
+      return send(res, 200, { step: 'pay', embedded: true, checkoutId: pc.id, clientSecret: pi.client_secret, paymentIntentId: pi.id, amount: split.depositCents / 100, deposit: split.depositCents / 100, balance: split.balanceCents / 100, total: totalCents / 100, memberApplied: c.memberApplied });
+    } catch (e) { console.error('cart embedded checkout failed', e.message); save(); return send(res, 502, { error: 'payment service error — try again in a minute' }); }
+  }
+  // v124: the page confirms an embedded payment — but the SERVER
+  // decides: the PI is re-read from Stripe and must be succeeded,
+  // bound to THIS snapshot + cart by its metadata, and for exactly the
+  // stamped cents. Only then does settleCartLinkEmbedded book the
+  // order (idempotently — a settled checkout answers already:true).
+  const cartEmbeddedConfirmMatch = p.match(/^\/api\/carts\/([\w-]+)\/embedded-confirm$/);
+  if (cartEmbeddedConfirmMatch && req.method === 'POST') {
+    const c = cartsOf().find(x => x.id === cartEmbeddedConfirmMatch[1]);
+    if (workerSessionBlocked(user)) return send(res, 403, { code: 'WORKER_BLOCKED', error: 'technician sessions cannot use customer checkout' }); // v79 P0-2
+    if (!c) return send(res, 404, { error: 'cart not found' });
+    const b = await readBody(req);
+    const pc = cartCheckoutsOf().find(x => x.id === cleanText(b.checkoutId, 40));
+    if (!pc || pc.cartId !== c.id) return send(res, 404, { error: 'checkout not found' });
+    if (pc.requestId) return send(res, 200, { ok: true, requestId: pc.requestId, already: true });
+    if (pc.superseded) return send(res, 400, { error: 'this checkout was replaced by a newer one — use the latest payment form' });
+    if (c.embeddedCheckoutId !== pc.id) return send(res, 400, { error: 'this checkout is no longer the active one for this cart' });
+    if (!stripeReady()) return send(res, 400, { error: 'payments are not connected yet' });
+    const piId = cleanText(b.paymentIntentId, 160) || pc.pi;
+    if (!piId || piId !== pc.pi) return send(res, 400, { error: 'payment does not match this checkout' });
+    try {
+      const pi = await stripeGet('/payment_intents/' + encodeURIComponent(piId));
+      if (!pi || pi.status !== 'succeeded') return send(res, 400, { error: 'the payment has not completed yet' });
+      if (!pi.metadata || pi.metadata.checkoutId !== pc.id || pi.metadata.kind !== 'cart-link-embedded' || pi.metadata.cartId !== c.id) return send(res, 400, { error: 'payment does not match this checkout' });
+      const cents = Math.round(Number(pi.amount_received != null ? pi.amount_received : pi.amount) || 0);
+      if (cents !== Math.round(Number(pc.expectCents) || 0)) return send(res, 400, { error: 'payment amount does not match the amount due' });
+      const r = settleCartLinkEmbedded(pc, pi);
+      save();
+      if (!r) return send(res, 502, { error: 'could not verify the payment — if your card was charged, the Team will link it to your order shortly' });
+      return send(res, 200, { ok: true, requestId: r.id });
+    } catch (e) { console.error('cart embedded confirm failed', e.message); return send(res, 502, { error: 'could not verify the payment — if your card was charged, the Team will link it to your order shortly' }); }
   }
   // ---------- invoices (customer payment) ----------
   if (p === '/api/invoices/mine' && req.method === 'GET') {
@@ -10507,22 +10828,49 @@ async function handleRequest(req, res) {
       // also dies (the 2026-11-07 suspension) exposes it. Now: always
       // logged, and at most once an hour it raises an admin
       // notification + audit entry so a dead webhook is VISIBLE.
-      console.error('stripe webhook: SIGNATURE REJECTED — ' + raw.length + ' bytes dropped (check STRIPE_WEBHOOK_SECRET against the live endpoint secret)');
+      // v123: name WHAT was tried and WHICH event died (names only —
+      // secret values are never logged). The event id is read from the
+      // untrusted body for diagnostics only; it authorizes nothing.
+      let rejectedEventId123 = '';
+      try { rejectedEventId123 = String((JSON.parse(raw) || {}).id || ''); } catch (e) {}
+      const secretNames123 = stripeWebhookSecrets123().map(s => s.name).join(' + ') || 'NONE CONFIGURED';
+      console.error('stripe webhook: SIGNATURE REJECTED — ' + raw.length + ' bytes dropped, event ' + (rejectedEventId123 || '(unparseable)') + ', secrets configured: ' + secretNames123 + ' (the live endpoint secret matches NONE of them — align STRIPE_WEBHOOK_SECRET with the endpoint signing secret in Stripe)');
       const now94 = Date.now();
       if (now94 - lastWebhookSigAlertAt94 > 3600e3) {
         lastWebhookSigAlertAt94 = now94;
         notifyAdmins('payment', '⚠️ Stripe WEBHOOK SIGNATURE REJECTED — if payments are landing in Stripe, the webhook secret on file does not match the live endpoint and NOTHING is being recorded automatically. Check the endpoint + STRIPE_WEBHOOK_SECRET now.');
-        audit(null, 'stripe.webhook_bad_signature', '', 'webhook POST failed signature verification (' + raw.length + ' bytes) — possible dead webhook: secret mismatch with the live endpoint');
+        audit(null, 'stripe.webhook_bad_signature', rejectedEventId123, 'webhook POST failed signature verification (' + raw.length + ' bytes, secrets configured: ' + secretNames123 + ') — possible dead webhook: secret mismatch with the live endpoint');
         save();
       }
       return send(res, 400, { error: 'bad signature' });
     }
+    // v123 STABILITY: a well-signed event must NEVER earn a 5xx. A 500
+    // makes Stripe retry the same poison event for days and finally
+    // DISABLE the endpoint — exactly what happened 2026-11-23 →
+    // 2026-12-02 (nine days of failures, both endpoints disabled,
+    // payments landing with nothing recording them). Now: parse and
+    // handler failures are logged, audited, stored for admin replay
+    // (db.stripeFailedEvents + POST /api/admin/stripe/webhook-replay)
+    // and answered 200. The money stays safe meanwhile: page-return
+    // verification, the v94 cart self-heal and the membership confirm
+    // endpoints all reconcile independently of this webhook.
+    let event123 = null;
+    try { event123 = JSON.parse(raw); } catch (e) {
+      console.error('stripe webhook: well-signed but UNPARSEABLE body (answered 200, stored for review):', e.message);
+      recordFailedStripeEvent123(null, raw, 'unparseable body: ' + e.message);
+      save();
+      return send(res, 200, { received: true, noted: 'unparseable event recorded for review' });
+    }
     try {
-      const event = JSON.parse(raw);
-      await handleStripeEvent(event);
+      await handleStripeEvent(event123);
       save();
       return send(res, 200, { received: true });
-    } catch (e) { console.error('stripe webhook failed', e.message); return send(res, 500, { error: 'webhook handler failed' }); }
+    } catch (e) {
+      console.error('stripe webhook handler failed (answered 200, event stored for replay):', e.message);
+      recordFailedStripeEvent123(event123, raw, e.message);
+      save();
+      return send(res, 200, { received: true, noted: 'handler error recorded for review' });
+    }
   }
   if (p === '/payment/success' && req.method === 'GET') {
     // v80.21 CHECKOUT UNO: personalize when Stripe can prove what was

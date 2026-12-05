@@ -5575,8 +5575,8 @@ const MENU_CATALOG = {
   'smart-thermostat-install': { name: 'Smart Thermostat Install', meta: '~1.5 h · Flat', price: 135, member: 108 },
   'security-camera-install': { name: 'Security Camera Install (Wireless)', meta: '~1 h · Per camera', price: 125, member: 100, addons: [{ id: 'extra-camera', name: 'Additional wireless camera — same visit', price: 75 }] },
   'garage-opener': { name: 'Garage Door Opener Swap', meta: '~3 h · Standard access', price: 375, member: 300 },
-  'holiday-lights': { name: 'Holiday Lights Install', meta: 'Single story · Book early', price: 215, member: 172 },
-  'holiday-lights-two-story': { name: 'Holiday Lights Install — Two-Story', meta: '~3.5 h · Book early', price: 295, member: 236 },
+  'holiday-lights': { name: 'Holiday Lights Install', meta: 'Single story · Standard roofline — steep roofs priced by photo', price: 215, member: 172 },
+  'holiday-lights-two-story': { name: 'Holiday Lights Install — Two-Story', meta: '~3.5 h · Standard roofline — steep roofs priced by photo', price: 295, member: 236 },
   'holiday-lights-takedown': { name: 'Holiday Light Take-Down & Storage', meta: '~1 h · Single story', price: 85, member: 68 },
   'holiday-lights-takedown-two-story': { name: 'Holiday Light Take-Down — Two-Story', meta: '~3 h · Two-story homes', price: 225, member: 180 },
   'tree-combo-small': { name: 'Basic Tree Combo', meta: 'Douglas fir 6–7 ft + stand · Delivered & installed · Fri–Sun · + lights & decorating add-ons at $15 per package', price: 199, member: 199, addons: [{ id: 'tree-lights', name: 'Add lights installation — we hang your lights, $15 per strand (lights not included)', price: 15, nodisc: true, qty: true }, { id: 'tree-decorating', name: 'Add full decorating — we decorate your tree your way, $15 per package (you supply the decorations)', price: 15, nodisc: true, qty: true }] },
@@ -6926,8 +6926,8 @@ const MENU_ES = {
   'smart-thermostat-install': ['Instalación de termostato inteligente', '~1.5 h · Precio fijo'],
   'security-camera-install': ['Instalación de cámara de seguridad (inalámbrica)', '~1 h · Por cámara'],
   'garage-opener': ['Cambio de motor de puerta de garaje', '~3 h · Acceso estándar'],
-  'holiday-lights': ['Instalación de luces navideñas', 'Una planta · Reserva temprano'],
-  'holiday-lights-two-story': ['Instalación de luces navideñas — dos pisos', '~3.5 h · Reserva temprano'],
+  'holiday-lights': ['Instalación de luces navideñas', 'Una planta · Techo estándar — inclinados se cotizan con foto'],
+  'holiday-lights-two-story': ['Instalación de luces navideñas — dos pisos', '~3.5 h · Techo estándar — inclinados se cotizan con foto'],
   'holiday-lights-takedown': ['Retiro y guardado de luces navideñas', '~1 h · Una planta'],
   'holiday-lights-takedown-two-story': ['Retiro de luces navideñas — dos pisos', '~3 h · Casas de dos pisos'],
   'tree-combo-small': ['Combo Básico de Árbol', 'Abeto Douglas 6–7 ft + base · Entregado e instalado · vie–dom · + add-ons de luces y decoración a $15 por paquete (tú pones las luces y las decoraciones)'],
@@ -7104,7 +7104,7 @@ const OH_UI = {
     elecCards: [
       { name: 'Ceiling Fan Install', meta: '~1.5 h · Existing box', mem: 'Members: $108' },
       { name: 'Ring Doorbell Install', meta: '~1 h · Setup included', mem: 'Members: $100' },
-      { badge: '🎄 Seasonal', name: 'Holiday Lights Install', meta: 'Single story · Book early', mem: 'Members: $172' },
+      { badge: '🎄 Seasonal', name: 'Holiday Lights Install', meta: 'Single story · Standard roofline — steep roofs priced by photo', mem: 'Members: $172' },
       { name: 'Garage Door Opener Swap', meta: '~3 h · Standard access', mem: 'Members: $300' }
     ],
     secPlumH: '🔧 Plumbing', secPlumSub: 'Rapid Rooter — drains & fixtures',
@@ -7208,7 +7208,7 @@ const OH_UI = {
     elecCards: [
       { name: 'Instalación de ventilador de techo', meta: '~1.5 h · Caja existente', mem: 'Miembros: $108' },
       { name: 'Instalación de timbre con cámara', meta: '~1 h · Configuración incluida', mem: 'Miembros: $100' },
-      { badge: '🎄 Temporada', name: 'Instalación de luces navideñas', meta: 'Una planta · Reserva temprano', mem: 'Miembros: $172' },
+      { badge: '🎄 Temporada', name: 'Instalación de luces navideñas', meta: 'Una planta · Techo estándar — inclinados se cotizan con foto', mem: 'Miembros: $172' },
       { name: 'Cambio de motor de puerta de garaje', meta: '~3 h · Acceso estándar', mem: 'Miembros: $300' }
     ],
     secPlumH: '🔧 Plomería', secPlumSub: 'Rapid Rooter — drenajes y accesorios',
