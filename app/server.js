@@ -293,6 +293,8 @@ function publicCredTarget(p) {
   if (m) return { kind: 'request', id: m[1] };
   m = p.match(/^\/join\/([\w-]+)$/);
   if (m) return { kind: 'invite', id: m[1] };
+  m = p.match(/^\/track\/([\w-]+)$/) || p.match(/^\/api\/track\/([\w-]+)$/);
+  if (m) return { kind: 'track', id: m[1] };
   return null;
 }
 function publicCredResolves(t) {
@@ -300,6 +302,7 @@ function publicCredResolves(t) {
   if (t.kind === 'invoice') return (db.invoices || []).some(x => x.id === t.id);
   if (t.kind === 'request') return db.requests.some(x => x.id === t.id);
   if (t.kind === 'invite') return invitesOf().some(x => x.id === t.id);
+  if (t.kind === 'track') return (db.jobs || []).some(x => x.trackToken && x.trackToken === t.id);
   return true;
 }
 async function sendPasswordResetEmail(u, token) {
@@ -817,7 +820,7 @@ function publicJob(j, viewer, rangeInfo) {
     // Gabriel is the only middleman (rule 2026-10-09): the worker NEVER sees
     // the customer's name or phone. Address unlocks only when the Team confirms
     // it (infoReleased). Contact runs through the Team in the job chat.
-    const view = Object.assign(base, { mine: true, infoReleased: !!j.infoReleased, notes: j.notes || '', messages: j.messages || [], payoutStatus: j.payoutStatus || null, payoutAt: j.payoutAt || null });
+    const view = Object.assign(base, { mine: true, infoReleased: !!j.infoReleased, notes: j.notes || '', messages: j.messages || [], payoutStatus: j.payoutStatus || null, payoutAt: j.payoutAt || null, photosReceived: !!j.photosReceived, beforePhoto: j.beforePhoto || null, afterPhoto: j.afterPhoto || null });
     // v80.11: his OWN sales commission rides his own job card (it is his
     // pay breakdown, nobody else's) — never on the open board.
     const comm = jobSalesCommission(j);
@@ -1725,6 +1728,7 @@ async function maybePayWorkerForJob(j, opts) {
 // the worker had not finished setup). Runs inside normal request handling
 // only — throttled — never as background work.
 let lastPayoutSweep = 0;
+let lastDispatchCommSweepAt = 0; // v125 Part 5: top-level on purpose — the commission sweep is called from routes that return before handleRequest ever reaches the Part 5 block (a block-level let there is a TDZ trap)
 function sweepPendingPayouts() {
   const now = Date.now();
   if (now - lastPayoutSweep < 60 * 1000) return;
@@ -6973,6 +6977,23 @@ async function handleRequest(req, res) {
   }
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const user = auth(req);
+  // ---------- v125 DISPATCHER WALL (Part 1) ----------
+  // A dispatcher session reaches ONLY its own surface: the shared auth
+  // doors (login / logout / me / forgot / reset + the language
+  // preference) and /api/dispatch/*. Everything else under /api/ — the
+  // admin panel, the Stripe money routes, worker and customer surfaces,
+  // the SSE firehose, even the public link APIs — answers 403 to this
+  // role. The wall sits HERE, at the top of the router, so every future
+  // route is walled by default; the allowlist is the only way in. A
+  // dispatcher Gabriel has disabled is treated as walled off from
+  // everything except logout (disabling also invalidates his sessions
+  // on the spot — this check is the belt to that suspender, covering a
+  // token minted in the same request cycle).
+  if (user && user.role === 'dispatcher' && p.startsWith('/api/')) {
+    const DISPATCH_OK = ['/api/login', '/api/logout', '/api/me', '/api/me/lang', '/api/auth/forgot', '/api/auth/reset'];
+    const allowed = DISPATCH_OK.includes(p) || p.startsWith('/api/dispatch/');
+    if (!allowed || (user.status !== 'active' && p !== '/api/logout')) return send(res, 403, { error: 'not allowed' });
+  }
   ensureCaptainState();
   ensureWorkerClasses(); // v84: idempotent worker-class backfill (no-op once every worker carries a class)
   // v80.8 (audit #2): on the public credential-link surface, unresolved
@@ -7492,6 +7513,15 @@ async function handleRequest(req, res) {
     if (!u || !pwOkLogin) { noteLoginFailure(req, email); audit(null, 'auth.login_failed', email, 'from ' + clientIp(req)); return send(res, 401, { error: 'wrong email or password' }); }
     loginAttempts.delete(loginKey(req, email));
     if (u.role === 'admin') audit(u, 'auth.login', '', 'admin sign-in from ' + clientIp(req));
+    // v125: a DISABLED dispatcher does not sign in at all — the same
+    // generic answer as a wrong password, so the response never confirms
+    // the account exists or why it failed. The check runs AFTER the
+    // password comparison, so a wrong password on a disabled account is
+    // indistinguishable from a wrong password anywhere else. A live
+    // dispatcher's sign-in is audited under his own name (spec §1:
+    // everything he does is on the record).
+    if (u.role === 'dispatcher' && u.status !== 'active') { noteLoginFailure(req, email); return send(res, 401, { error: 'wrong email or password' }); }
+    if (u.role === 'dispatcher') audit(u, 'auth.login', '', 'dispatcher sign-in from ' + clientIp(req));
     claimOrphanRecords(u); // v80 P1-1: also at login — covers accounts created before the claim existed
     const token = newSession(u);
     return send(res, 200, { user: pubUser(u), token }, { 'Set-Cookie': sessionCookie(token, req) });
@@ -8191,6 +8221,18 @@ async function handleRequest(req, res) {
         ? 'Your free Yard Care estimate was applied to request ' + r.id + '.'
         : 'Your free HomeCare estimate was applied to request ' + r.id + '.', '#req=' + r.id);
     }
+    // v125 (Part 3 — commercial B2B intake): a facility network's work
+    // order submitted through #sec-commercial lands TAGGED on the
+    // record (network + WO# + authorized NTE), pays NO estimate fee
+    // (B2B coordinators never pay the residential estimate charge),
+    // and surfaces in the dispatch queue as a COMMERCIAL lead.
+    if (b.commercial && typeof b.commercial === 'object') {
+      const net125 = cleanText(b.commercial.network, 60);
+      const nte125 = Number(b.commercial.nte);
+      r.commercial = { network: net125, workOrderNo: cleanText(b.commercial.workOrderNo, 60), nte: (isFinite(nte125) && nte125 > 0) ? Math.round(nte125 * 100) / 100 : 0 };
+      r.estimateDue = 0;
+      if (!r.service) r.service = 'Commercial work order' + (net125 ? ' — ' + net125 : '');
+    }
     if (menuOrder && menuOrder.totalsCorrected) audit(user, 'order.totals_corrected', r.id, 'client due ' + usd(menuOrder.clientDue || 0) + ' -> catalog due ' + usd(menuOrder.totals.due));
     db.requests.push(r); notifyAdmins('request', 'New request ' + r.id + ': ' + (r.service || 'Service') + ' in ' + (r.city || '') + ' from ' + r.customerName + '.'); save(); emitRequestNew(r); fireAutomation('new_request', requestAutomationPayload(r)); return send(res, 201, { request: r });
   }
@@ -8821,7 +8863,7 @@ async function handleRequest(req, res) {
   }
   if (p === '/api/jobs' && req.method === 'GET') {
     if (!requireRole(user, ['admin', 'worker', 'customer'], res)) return; // v101 (BAJA-1): role check FIRST — unauthenticated callers can no longer trigger the sweeps at will
-    sweepPendingPayouts(); sweepPendingBounties(); sweepCaptainOverrides(); sweepEstimateReminders(); sweepFollowups(); sweepDailySnapshot();
+    sweepPendingPayouts(); sweepPendingBounties(); sweepCaptainOverrides(); sweepDispatcherCommissions(); sweepEstimateReminders(); sweepFollowups(); sweepDailySnapshot();
     if (user.role === 'customer') {
       const mine = db.jobs.filter(j => j.assignedWorkerId && customerOwnsJob(j, user)); // v101 (ALTA-3): account link, never phone match
       return send(res, 200, { jobs: mine.map(j => {
@@ -8866,6 +8908,7 @@ async function handleRequest(req, res) {
       for (const j of db.jobs) {
         if (j.assignedWorkerId === user.id) { visible.push(publicJob(j, user)); continue; }
         if (j.status !== 'Open') continue;
+        if (j.offerOnly) continue; // v125 Part 4: a dispatch-offered job is NOT on the open board — only the offered techs can take it, via their offers
         const range = await jobRangeFor(j, user);
         if (jobOutOfRange(range)) continue;
         visible.push(publicJob(j, user, range));
@@ -8935,6 +8978,7 @@ async function handleRequest(req, res) {
     const j = db.jobs.find(x => x.id === claimMatch[1]);
     if (!j) return send(res, 404, { error: 'job not found' });
     if (j.status !== 'Open') return send(res, 409, { error: 'job already claimed' });
+    if (j.offerOnly) return send(res, 409, { error: 'this job is being dispatched directly to a tech — it is not on the open board' });
     // v80.11 (50-MILE RULE): the claim is the money gate behind the
     // board — a job that measures >50 miles from the worker's base
     // city cannot be claimed by him even with a stale link open.
@@ -8977,11 +9021,26 @@ async function handleRequest(req, res) {
       }
       if (b.infoReleased !== undefined) { const was = !!j.infoReleased; j.infoReleased = !!b.infoReleased; if (j.infoReleased && !was && j.assignedWorkerId) notify(j.assignedWorkerId, 'job', 'The Team confirmed job ' + j.id + ' - your address and time are now unlocked in the app. Check your jobs.', '#wjob=' + j.id); }
     }
-    else if (user && user.role === 'worker' && user.status === 'active' && j.assignedWorkerId === user.id && (b.photosDone || b.status)) { // v101 (M14): active only — a notfit/review tech cannot advance a job
+    else if (user && user.role === 'worker' && user.status === 'active' && j.assignedWorkerId === user.id && (b.photosDone || b.status || b.beforePhoto !== undefined || b.afterPhoto !== undefined)) { // v101 (M14): active only — a notfit/review tech cannot advance a job
       // Worker status flow (v22): Claimed -> On my way -> Arrived, then the
       // existing photos-done completion. Only the assigned worker can move
       // their own job, and only along this chain — anything else is a 409.
       let handled = false;
+      // v125 (PHOTO GATE, Gabriel 2026-12-07): regular jobs carry the
+      // yard-visit pattern — a BEFORE and an AFTER photo must exist ON
+      // the job before it can be marked done. Photos upload through
+      // this same PATCH (one or both keys at a time), validated with
+      // the one structural rule everywhere (isPhotoDataUrl). The gate
+      // only guards the road INTO Done; the auto-pay trigger at Done
+      // (maybePayWorkerForJob below) is untouched.
+      for (const key of ['beforePhoto', 'afterPhoto']) {
+        if (b[key] !== undefined) {
+          if (j.status === 'Done — photos sent') return send(res, 409, { error: 'this job is already done' });
+          if (!isPhotoDataUrl(b[key])) return send(res, 400, { error: key + ' must be an image' });
+          j[key] = b[key];
+          handled = true;
+        }
+      }
       if (b.status) {
         const next = { 'Claimed': ['On my way', 'Arrived'], 'On my way': ['Arrived'], 'Arrived': [] }[j.status] || [];
         if (!next.includes(b.status)) return send(res, 409, { error: 'cannot move a job from "' + j.status + '" to "' + b.status + '"' });
@@ -8993,14 +9052,19 @@ async function handleRequest(req, res) {
         if (cust && b.status === 'Arrived') notify(cust.id, 'job', 'Your technician has arrived for your ' + (j.service || 'job') + ' in ' + (j.city || '') + '.', '#job=' + j.id);
         handled = true;
       }
-      if (b.photosDone) { j.photosReceived = true; applyJobStatus(j, 'Done — photos sent'); notifyAdmins('job', user.name + ' finished job ' + j.id + ' and marked photos sent.'); handled = true; }
+      if (b.photosDone) {
+        // v125 photo gate: Done is REFUSED until both photos are on
+        // the job (uploaded above in this same request counts).
+        if (!j.beforePhoto || !j.afterPhoto) return send(res, 400, { error: 'a BEFORE photo and an AFTER photo are required to mark a job done' });
+        j.photosReceived = true; applyJobStatus(j, 'Done — photos sent'); notifyAdmins('job', user.name + ' finished job ' + j.id + ' and marked photos sent.'); handled = true;
+      }
       if (!handled) return send(res, 403, { error: 'not allowed' });
     }
     else if (user && user.role === 'worker' && j.assignedWorkerId === user.id) return send(res, 403, { error: 'not allowed' }); // v101 (BAJA-2): the assigned tech has a relationship — 403 stays honest there
     else return send(res, 404, { error: 'job not found' }); // v101 (BAJA-2): everyone else gets the missing-job answer — no existence oracle
     if (user && user.role === 'admin') { const parts = []; if (b.status) parts.push('status ' + b.status); if (b.infoReleased !== undefined) parts.push('infoReleased ' + !!b.infoReleased); if (b.reviewPublished !== undefined) parts.push('reviewPublished ' + !!b.reviewPublished); if (parts.length) audit(user, 'job.update', j.id, parts.join(' · ')); }
     noteJobStatusChange(j, prevJobStatus); // v81: every status move lands on the permanent timeline
-    save(); if (j.status !== prevJobStatus) emitJobStatus(j, prevJobStatus); if (j.status === 'Done — photos sent') { maybePayWorkerForJob(j); accrueCaptainOverride(j); } return send(res, 200, { job: publicJob(j, user) });
+    save(); if (j.status !== prevJobStatus) emitJobStatus(j, prevJobStatus); if (j.status === 'Done — photos sent') { maybePayWorkerForJob(j); accrueCaptainOverride(j); accrueDispatcherCommission(j); } return send(res, 200, { job: publicJob(j, user) });
   }
 
 
@@ -9093,6 +9157,1238 @@ async function handleRequest(req, res) {
   if (p === '/api/admin/audit' && req.method === 'GET') {
     if (!requireRole(user, ['admin'], res)) return;
     return send(res, 200, { entries: (db.auditLog || []).slice(-200).reverse() });
+  }
+
+  // ---------- v125 DISPATCH (Part 2: the live queue + active work orders) ----------
+  // The dispatcher's queue is a VIEW, never a copy: every row is
+  // derived per request from the same CRM entries, carts, orders and
+  // jobs Gabriel's admin reads, so it can never drift from the real
+  // data. The projection is the Phase A field set ONLY — name, zone,
+  // concept, amount, status, age. Customer phones/emails, Stripe
+  // internals (payment intent ids, payout data), worker pay and the
+  // master tech map NEVER enter a dispatcher payload; the wall keeps
+  // him out of the raw surfaces, and this projection keeps the raw
+  // fields out of his own.
+  const WO_STATUSES = ['nueva', 'asignada', 'en_curso', 'hecha', 'cerrada'];
+  const WO_RADIUS_MILES = 25; // Gabriel, 2026-12-07: a work order is offered ONLY to techs within 25 miles of the site
+  const WO_BANNED_FIELDS = ['phone', 'email', 'customerPhone', 'customerEmail', 'billingEmail', 'billingName', 'billingAddress', 'cardNumber', 'stripeCustomerId', 'accountNumber', 'routingNumber'];
+  function workOrdersOf() { if (!Array.isArray(db.workOrders)) db.workOrders = []; return db.workOrders; }
+  function dispatchAgeDays(iso) { const ms = iso ? new Date(iso).getTime() : NaN; return isNaN(ms) ? 0 : Math.max(0, Math.floor((Date.now() - ms) / 86400000)); }
+  function dispatchZoneFor(city, address) { return crmZoneFromCity(city) || crmZoneFromAddress(address) || CRM_ZONE_FALLBACK; }
+  function dispatchQueueSections(dispatcher) {
+    const leads = [], carts = [], orders = [], today = [], workOrders = [];
+    // (a) new CRM leads — pipeline stage 'nuevo', longest waiting first.
+    for (const e of crmAllCustomers()) {
+      const row = crmRow(e);
+      if (row.stage !== 'nuevo') continue;
+      leads.push({ kind: 'lead', ref: e.key, name: row.name, zone: row.zone, concept: '', amount: 0, status: 'nuevo', source: row.source || '', createdAt: e.createdAt || '', ageDays: dispatchAgeDays(e.createdAt) });
+    }
+    // v125 (Part 3 — commercial intake): a commercial submission IS an
+    // order, so its CRM stage is 'cotizado' and the loop above never
+    // shows it — but the dispatch queue is where facility work orders
+    // are worked, so a still-New commercial request rides the leads
+    // section in its own right, tagged COMMERCIAL with the WO# and the
+    // authorized NTE as its concept and amount.
+    for (const r of (db.requests || [])) {
+      if (!r || !r.commercial || r.status !== 'New') continue;
+      if (r.payment && ['deposit', 'paid'].includes(r.payment.status)) continue;
+      leads.push({ kind: 'lead', ref: r.id, name: r.customerName || '', zone: dispatchZoneFor(r.city, r.address), concept: 'WO# ' + (r.commercial.workOrderNo || '—') + ' · NTE $' + Number(r.commercial.nte || 0).toFixed(2) + (r.commercial.network ? ' · ' + r.commercial.network : ''), amount: Number(r.commercial.nte || 0), status: 'nuevo', source: 'COMMERCIAL', commercial: true, createdAt: r.createdAt || '', ageDays: dispatchAgeDays(r.createdAt) });
+    }
+    leads.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    // (b) open carts without their deposit — the cart-rescue selection
+    // (crmCartDepositDue > 0 IS that selection), biggest deposit first.
+    for (const c of cartsOf()) {
+      if (!c || c.status !== 'open') continue;
+      const due = crmCartDepositDue(c);
+      if (!(due > 0)) continue;
+      const cust = c.customer || {};
+      carts.push({ kind: 'cart', ref: c.id, name: c.customerName || cust.name || '', zone: dispatchZoneFor(cust.city, cust.address), concept: (c.items && c.items[0] ? (c.items[0].name || c.items[0].serviceId || '') : ''), amount: due, total: crmCartTotal(c), status: 'sin depósito', createdAt: c.createdAt || '', ageDays: dispatchAgeDays(c.createdAt) });
+    }
+    carts.sort((a, b) => b.amount - a.amount);
+    // (c) orders with money in (deposit or paid in full) that still
+    // have NO tech assigned — a posted-but-unclaimed job still counts:
+    // it leaves this section only when a job carries assignedWorkerId.
+    for (const r of (db.requests || [])) {
+      if (!r || !r.payment || !['deposit', 'paid'].includes(r.payment.status)) continue;
+      if (['Cancelled', 'Closed', 'Declined'].includes(r.status)) continue;
+      const jobs = (db.jobs || []).filter(j => j && j.requestId === r.id && j.status !== 'Cancelled');
+      if (jobs.some(j => j.assignedWorkerId)) continue;
+      // The amount is the order's full total: the payment record's own
+      // totalCents when it carries one (deposit records do), else the
+      // CRM's derived total.
+      const amt = (r.payment && Number(r.payment.totalCents) > 0) ? Math.round(Number(r.payment.totalCents)) / 100 : crmOrderTotal(r);
+      orders.push({ kind: 'order', ref: r.id, name: r.customerName || '', zone: dispatchZoneFor(r.city, r.address), concept: r.service || '', amount: amt, status: r.payment.status, createdAt: r.createdAt || '', ageDays: dispatchAgeDays(r.createdAt) });
+    }
+    orders.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    // (d) today's scheduled jobs needing close-out: assigned and under
+    // way = photos still owed; Done with a deposit still holding a
+    // balance = the balance collection is the close-out.
+    const todayKey = new Date().toISOString().slice(0, 10); // UTC day key, the app's convention (dayKeyOf)
+    for (const j of (db.jobs || [])) {
+      if (!j || j.schedDate !== todayKey) continue;
+      if (['Claimed', 'On my way', 'Arrived'].includes(j.status)) {
+        today.push({ kind: 'job', ref: j.id, name: j.customerName || '', zone: dispatchZoneFor(j.city, j.address), concept: j.service || '', amount: Number(j.customerPrice) || 0, status: j.status, needs: 'photos', schedTime: j.schedTime || '', createdAt: j.createdAt || '', ageDays: 0 });
+      } else if (j.status === 'Done — photos sent' && j.requestId) {
+        const r = (db.requests || []).find(x => x.id === j.requestId);
+        if (r && r.payment && r.payment.status === 'deposit' && Number(r.payment.balanceCents) > 0) {
+          today.push({ kind: 'job', ref: j.id, name: j.customerName || '', zone: dispatchZoneFor(j.city, j.address), concept: j.service || '', amount: Math.round(Number(r.payment.balanceCents)) / 100, status: j.status, needs: 'balance', schedTime: j.schedTime || '', createdAt: j.createdAt || '', ageDays: 0 });
+        }
+      }
+    }
+    // (e) active work orders on his plate: his own + the unassigned
+    // pool. Closed ('cerrada') orders leave the queue.
+    for (const wo of workOrdersOf()) {
+      if (wo.status === 'cerrada') continue;
+      if (wo.dispatcherId && wo.dispatcherId !== dispatcher.id) continue;
+      workOrders.push(pubWorkOrder(wo, true));
+    }
+    workOrders.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    return { leads, carts, orders, today, workOrders };
+  }
+  // ----- active work orders -----
+  // A work order is a LIVING record (db.workOrders), not a file: it
+  // carries the sub-brief field set ONLY (site address, scope, the
+  // physical on-site contact, photo/report-back instructions). Client
+  // -company contact channels and billing identifiers are banned at the
+  // door — a create payload carrying one is rejected, and the record
+  // has no field to hold one. Status pipeline (Gabriel, 2026-12-07):
+  // nueva → asignada → en_curso → hecha → cerrada, where 'asignada'
+  // means "on a dispatcher's plate" (tech dispatch is Part 4). Every
+  // create / assign / status change is audit-logged under its actor.
+  function woBannedFieldIn(b) { if (!b || typeof b !== 'object') return null; return WO_BANNED_FIELDS.find(k => b[k] !== undefined) || null; }
+  function findChannelAttachment(attId) {
+    for (const th of (db.dispatchThreads || [])) for (const m of (th.messages || [])) { const a = (m.attachments || []).find(x => x.id === attId); if (a) return { att: a, thread: th, message: m }; }
+    return null;
+  }
+  // Site coordinates, cached on the WO itself — the jobCoords pattern:
+  // full address first, city as the fallback, geocoded ONCE through
+  // the app's Nominatim (geocodeQuery). Null = UNMEASURED: the WO is
+  // flagged offerable:false and is NEVER silently broadcast (Part 4's
+  // offer flow reads this same flag).
+  async function workOrderCoords(wo) {
+    if (!wo) return null;
+    if (wo.lat != null && wo.lng != null && isFinite(Number(wo.lat)) && isFinite(Number(wo.lng))) return { lat: Number(wo.lat), lng: Number(wo.lng) };
+    const q = (wo.address && String(wo.address).trim()) || (wo.city ? String(wo.city).trim() + ', CA, USA' : '');
+    if (!q) return null;
+    const c = await geocodeQuery(q);
+    if (c) { wo.lat = c.lat; wo.lng = c.lng; save(); }
+    return c;
+  }
+  function woTradeOf(w) {
+    const declared = (w.profile && Array.isArray(w.profile.skills) && w.profile.skills[0]) || (Array.isArray(w.skills) && w.skills[0]) || '';
+    if (declared) return String(declared);
+    const view = tradeSkillsOf(w);
+    let best = '', bestLvl = 0;
+    for (const t of TRADE_SKILLS) { const e = view[t.key]; if (e && (e.effective || 0) > bestLvl) { bestLvl = e.effective; best = t.en; } }
+    return best;
+  }
+  // The 25-mile matcher (Gabriel, 2026-12-07): ACTIVE bench techs whose
+  // base (workerBaseCoords — geocoded base city, else his last known
+  // position) sits within WO_RADIUS_MILES of the site, nearest first.
+  // A tech whose base cannot be measured is NOT silently included —
+  // he is counted (unmeasuredTechs, admin view) and left out: an offer
+  // goes only to techs KNOWN to be inside the radius.
+  async function techsInRadiusForWo(wo) {
+    const coords = await workOrderCoords(wo);
+    if (!coords) return { coords: null, offerable: false, radiusMiles: WO_RADIUS_MILES, techs: [], unmeasuredTechs: 0 };
+    const techs = []; let unmeasuredTechs = 0;
+    for (const w of (db.users || []).filter(u => u && u.role === 'worker' && u.status === 'active')) {
+      const wc = await workerBaseCoords(w);
+      if (!wc) { unmeasuredTechs++; continue; }
+      const miles = Math.round(haversineMiles(wc.lat, wc.lng, coords.lat, coords.lng) * 10) / 10;
+      if (miles <= WO_RADIUS_MILES) techs.push({ id: w.id, name: w.name, miles, trade: woTradeOf(w), lat: wc.lat, lng: wc.lng });
+    }
+    techs.sort((a, b) => a.miles - b.miles);
+    return { coords, offerable: true, radiusMiles: WO_RADIUS_MILES, techs, unmeasuredTechs };
+  }
+  // The WO map payload. The dispatcher's version is WO-scoped BY
+  // CONSTRUCTION: the site pin + ONLY the in-radius techs (name,
+  // distance, trade, base pin) — never the whole bench, never live
+  // locations, never Gabriel's master-map feed. Gabriel's version adds
+  // the unmeasured-tech count so he sees the full picture.
+  async function workOrderMap(wo, forDispatcher) {
+    const r = await techsInRadiusForWo(wo);
+    const out = { site: r.coords ? { lat: r.coords.lat, lng: r.coords.lng } : null, offerable: r.offerable, radiusMiles: r.radiusMiles, techs: r.techs.map(t => ({ id: t.id, name: t.name, miles: t.miles, trade: t.trade, lat: t.lat, lng: t.lng })) };
+    if (!forDispatcher) out.unmeasuredTechs = r.unmeasuredTechs;
+    return out;
+  }
+  function pubWorkOrder(wo, forDispatcher) {
+    const out = { id: wo.id, title: wo.title, scope: wo.scope || '', name: wo.name || '', sourceKind: wo.sourceKind || 'manual', sourceLabel: wo.sourceLabel || '', city: wo.city || '', address: wo.address || '', onsiteContact: wo.onsiteContact || '', instructions: wo.instructions || '', dueDate: wo.dueDate || '', status: wo.status, dispatcherId: wo.dispatcherId || '', createdBy: wo.createdBy || '', createdByName: wo.createdByName || '', createdByRole: wo.createdByRole || '', attachment: wo.attachment ? { id: wo.attachment.id, name: wo.attachment.name, mime: wo.attachment.mime, url: '/api/dispatch/files/' + wo.attachment.id } : null, coords: (wo.lat != null && wo.lng != null && isFinite(Number(wo.lat)) && isFinite(Number(wo.lng))) ? { lat: Number(wo.lat), lng: Number(wo.lng) } : null, offerable: wo.lat != null && wo.lng != null, history: (wo.history || []).map(h => ({ status: h.status, by: h.by || '', byName: h.byName || '', at: h.at || '' })), createdAt: wo.createdAt, updatedAt: wo.updatedAt };
+    if (!forDispatcher) out.linkedRequestId = wo.linkedRequestId || '';
+    // v125 Part 4: the payment marker (app/Stripe vs cash), the linked
+    // job once a tech confirms, who offered it, and the offer book.
+    // The dispatcher projection of an offer carries NO pay amount
+    // (pubOffer strips it for that audience) — the Phase A wall holds.
+    out.paymentType = wo.paymentType === 'cash' ? 'cash' : 'app';
+    out.linkedJobId = wo.linkedJobId || '';
+    out.offeredBy = wo.offeredBy ? { kind: wo.offeredBy.kind, name: wo.offeredBy.name || '' } : null;
+    out.offers = offersForWo(wo.id).map(o => pubOffer(o, forDispatcher ? 'dispatcher' : 'admin'));
+    return out;
+  }
+  function woVisibleToDispatcher(wo, dispatcher) { return !wo.dispatcherId || wo.dispatcherId === dispatcher.id; }
+  async function createWorkOrder(req, res, creator) {
+    const b = await readBody(req);
+    const banned = woBannedFieldIn(b);
+    if (banned) return send(res, 400, { error: 'work orders never carry contact channels or billing identifiers (field: ' + banned + ') — that data stays on the CRM / order record' });
+    const title = cleanText(b.title, 140);
+    if (!title) return send(res, 400, { error: 'a title is required' });
+    let attachment = null, threadDispatcherId = '';
+    if (b.attachmentId) {
+      const found = findChannelAttachment(String(b.attachmentId));
+      if (!found) return send(res, 400, { error: 'attachment not found in the dispatch channel' });
+      // The sealed-thread rule extends to activation: a dispatcher
+      // activates ONLY files that live on HIS OWN thread (sent to him
+      // by Gabriel, or uploaded by himself). Gabriel (admin) may
+      // activate a file from any dispatcher's channel.
+      if (creator.role === 'dispatcher' && found.thread.dispatcherId !== creator.id) return send(res, 403, { error: 'that file is not on your channel' });
+      attachment = { id: found.att.id, name: found.att.name, mime: found.att.mime };
+      threadDispatcherId = found.thread.dispatcherId;
+    }
+    let dispatcherId = '';
+    if (creator.role === 'dispatcher') dispatcherId = creator.id;
+    else if (b.dispatcherId) { const d = db.users.find(u => u.id === b.dispatcherId && u.role === 'dispatcher'); if (!d) return send(res, 400, { error: 'unknown dispatcher' }); dispatcherId = d.id; }
+    else if (threadDispatcherId) dispatcherId = threadDispatcherId; // a file activated from a dispatcher's channel lands on HIS plate by default
+    const now = new Date().toISOString();
+    const wo = { id: id('WO'), title, scope: cleanText(b.scope, 2000), name: cleanText(b.name, 120), sourceKind: attachment ? 'file' : 'manual', sourceLabel: cleanText(b.sourceLabel, 80), city: cleanText(b.city, 80), address: cleanText(b.address, 300), onsiteContact: cleanText(b.onsiteContact, 120), instructions: cleanText(b.instructions, 2000), dueDate: cleanDate(b.dueDate), status: 'nueva', dispatcherId, linkedRequestId: creator.role === 'admin' ? cleanText(b.linkedRequestId, 60) : '', linkedJobId: '', paymentType: b.paymentType === 'cash' ? 'cash' : 'app', customerPrice: Number(b.customerPrice) > 0 ? money(b.customerPrice) : null, offeredBy: null, attachment, threadDispatcherId, createdBy: creator.id, createdByName: creator.name || '', createdByRole: creator.role, lat: null, lng: null, history: [{ status: 'nueva', by: creator.id, byName: creator.name || '', at: now }], createdAt: now, updatedAt: now };
+    workOrdersOf().push(wo);
+    await workOrderCoords(wo); // stamp the site coordinates at birth when the address geocodes
+    audit(creator, 'workorder.create', wo.id, title + (attachment ? ' — from channel file ' + attachment.id + ' (' + attachment.name + ')' : '') + (dispatcherId ? ' — plate: ' + dispatcherId : ' — unassigned') + (wo.lat != null ? ' — site geocoded' : ' — NO site coordinates: cannot be offered'));
+    if (dispatcherId && creator.role === 'admin') notify(dispatcherId, 'message', 'New work order on your plate: ' + title, '#dispatch');
+    if (creator.role === 'dispatcher') notifyAdmins('message', 'Dispatch: ' + (creator.name || 'a dispatcher') + ' posted a work order: ' + title);
+    save();
+    return send(res, 201, { ok: true, workOrder: pubWorkOrder(wo, creator.role === 'dispatcher') });
+  }
+  function setWorkOrderStatus(wo, next, actor) {
+    const from = wo.status;
+    wo.status = next;
+    wo.updatedAt = new Date().toISOString();
+    if (!Array.isArray(wo.history)) wo.history = [];
+    wo.history.push({ status: next, by: actor.id, byName: actor.name || '', at: wo.updatedAt });
+    audit(actor, 'workorder.status', wo.id, from + ' → ' + next + ' — ' + wo.title);
+    return from;
+  }
+
+  // ---------- v125 DISPATCH (Part 1: the role, the wall, the controls) ----------
+  // Gabriel's office hand (first: Digipot) gets an account of his own.
+  // Part 1 is the FOUNDATION only: the role + login, the permissions
+  // wall (top of this router), Gabriel's create / disable controls and
+  // the commission-% setting. The queue, one-tap templates, two-tap
+  // assignment, the commission ledger and the escalation button are
+  // Parts 2–5 — nothing in Part 1 moves money or messages anyone.
+  // There is NO public dispatcher signup: /api/signup still coerces any
+  // non-worker role to 'customer', so this role can only be minted here,
+  // by the admin.
+  function dispatcherCommissionPct() { const v = Number(db.settings && db.settings.dispatcherCommissionPct); return (isFinite(v) && v >= 0 && v <= 100) ? v : 5; }
+  function pubDispatcher(u) { return { id: u.id, name: u.name, email: u.email, status: u.status || 'active', phase: u.dispatchPhase || 'A', isBot: !!u.isBot, createdAt: u.createdAt }; }
+  if (p === '/api/dispatch/home' && req.method === 'GET') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    // v125 Part 2: the queue is LIVE — derived per request from the
+    // same CRM / carts / orders / jobs records Gabriel's admin reads
+    // (dispatchQueueSections below), projected down to the Phase A
+    // field set. `queue` stays the flat follow-up list (leads → carts
+    // → orders → today); work orders ride their own section.
+    const sections = dispatchQueueSections(user);
+    const queue = [...sections.leads, ...sections.carts, ...sections.orders, ...sections.today];
+    const myEscalations = dispatchEscalationsOf().filter(e => e.fromId === user.id).slice(-10).reverse().map(pubEscalation);
+    return send(res, 200, { ok: true, user: pubUser(user), phase: user.dispatchPhase || 'A', commissionPct: dispatcherCommissionPct(), sections, counts: { leads: sections.leads.length, carts: sections.carts.length, orders: sections.orders.length, today: sections.today.length, workOrders: sections.workOrders.length }, queue, escalations: myEscalations });
+  }
+  if (p === '/api/admin/dispatchers' && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    return send(res, 200, { ok: true, commissionPct: dispatcherCommissionPct(), dispatchers: db.users.filter(u => u.role === 'dispatcher').map(pubDispatcher) });
+  }
+  if (p === '/api/admin/dispatchers' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const b = await readBody(req);
+    const name = cleanText(b.name, 80);
+    const email = String(b.email || '').trim().toLowerCase(); // same canonicalization as signup/login (v101 M10)
+    if (!name || !email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return send(res, 400, { error: 'name and a valid email are required' });
+    if (db.users.some(u => u.email === email)) return send(res, 409, { error: 'email already registered' });
+    // The password is the dispatcher's OWN. Gabriel may set the first
+    // one here and hand it over out-of-band; left blank, the server
+    // mints one and returns it ONCE in this response for Gabriel to
+    // pass along. Either way the dispatcher can reset it himself from
+    // the login screen's forgot-password flow — nobody shares Gabriel's
+    // credentials, ever (the rule that shaped this whole role).
+    let pw = '', generated = false;
+    if (b.password !== undefined && b.password !== '') {
+      if (typeof b.password !== 'string' || b.password.length < 8) return send(res, 400, { error: 'password must be at least 8 characters' });
+      pw = b.password;
+    } else { pw = crypto.randomBytes(9).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12); generated = true; }
+    const u = { id: id('USR'), name, email, phone: '', role: 'dispatcher', status: 'active', dispatchPhase: 'A', isBot: b.isBot === true, skills: [], profile: {}, pw: hashPw(pw), createdAt: new Date().toISOString() };
+    db.users.push(u);
+    audit(user, 'dispatcher.create', u.id, name + ' <' + email + '> — Phase A' + (generated ? ' (temp password generated)' : ''));
+    save();
+    return send(res, 201, { ok: true, dispatcher: pubDispatcher(u), tempPassword: generated ? pw : undefined });
+  }
+  const dispMatch = p.match(/^\/api\/admin\/dispatchers\/([\w-]+)$/);
+  if (dispMatch && req.method === 'PATCH') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const d = db.users.find(u => u.id === dispMatch[1] && u.role === 'dispatcher');
+    if (!d) return send(res, 404, { error: 'dispatcher not found' });
+    const b = await readBody(req);
+    if (b.status !== undefined) {
+      if (!['active', 'disabled'].includes(b.status)) return send(res, 400, { error: 'status must be active or disabled' });
+      const was = d.status || 'active';
+      d.status = b.status;
+      // Leaving 'active' KILLS the dispatcher's live sessions on the
+      // spot (the worker rule, v101 M14): access dies immediately, not
+      // at the next login attempt.
+      if (d.status !== 'active' && was !== d.status) invalidateSessionsFor(d.id);
+      audit(user, d.status === 'active' ? 'dispatcher.reactivate' : 'dispatcher.disable', d.id, d.name + ' <' + d.email + '>');
+    }
+    save();
+    return send(res, 200, { ok: true, dispatcher: pubDispatcher(d) });
+  }
+
+  // ---------- v125 DISPATCH (Part 1.5: the direct channel + files) ----------
+  // A private admin↔dispatcher thread per dispatcher, modeled on the
+  // per-job message threads (messages live on the record, same caps and
+  // rate limit) with the app's data-URL attachment mechanics extended
+  // from photos to documents: Gabriel sends work orders, PDFs and
+  // photos; the dispatcher answers with text + files back (e.g. a
+  // signed-off completion form). The wall above already confines the
+  // dispatcher to /api/dispatch/*; inside the channel he reaches ONLY
+  // his own thread and the files on it — a file id from another
+  // dispatcher's thread answers 403, and no other file store in the app
+  // is reachable to his role at all. Each attachment record rides its
+  // message (id + name + mime), so a later part can link a sent work
+  // order straight into the dispatch queue.
+  function dispatchThreadOf(dispatcherId) {
+    if (!Array.isArray(db.dispatchThreads)) db.dispatchThreads = [];
+    let th = db.dispatchThreads.find(t => t.dispatcherId === dispatcherId);
+    if (!th) { th = { id: id('DTH'), dispatcherId, messages: [], createdAt: new Date().toISOString() }; db.dispatchThreads.push(th); }
+    return th;
+  }
+  function cleanDispatchAttachment(a) {
+    if (!a || typeof a !== 'object') return null;
+    const dataUrl = String(a.dataUrl || '');
+    if (dataUrl.length > 7000000) return null; // ~5 MB of file — under the global body cap with room for the rest of the message
+    const m = dataUrl.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/]+={0,2})$/i);
+    if (!m) return null;
+    const mime = m[1].toLowerCase();
+    const DOC_MIMES = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'];
+    if (mime.startsWith('image/')) { if (!isPhotoDataUrl(dataUrl)) return null; }
+    else if (!DOC_MIMES.includes(mime)) return null;
+    return { id: linkId('ATT'), name: cleanText(a.name, 120) || 'file', mime, size: Math.floor(m[2].length * 3 / 4), dataUrl };
+  }
+  function pubDispatchMessage(m) { return { id: m.id, from: m.from, name: m.name, text: m.text, at: m.at, attachments: (m.attachments || []).map(a => ({ id: a.id, name: a.name, mime: a.mime, size: a.size, url: '/api/dispatch/files/' + a.id })) }; }
+  async function postDispatchMessage(req, res, th, fromKind) {
+    if (rateLimitHit('msg:' + user.id, 120, 600000)) return send(res, 429, { error: 'too many messages — give it a minute' }); // same brake as the job threads (v101 BAJA-21)
+    const b = await readBody(req);
+    const text = (b.text || '').toString().slice(0, 2000).trim();
+    const rawAtts = Array.isArray(b.attachments) ? b.attachments.slice(0, 4) : [];
+    const atts = [];
+    for (const ra of rawAtts) { const ca = cleanDispatchAttachment(ra); if (!ca) return send(res, 400, { error: 'attachment not accepted — photos (png/jpg/gif/webp) or documents (pdf, doc, xls, txt, csv), up to ~5 MB each' }); atts.push(ca); }
+    if (!text && !atts.length) return send(res, 400, { error: 'message or attachment required' });
+    if (th.messages.length >= 500) return send(res, 400, { error: 'this thread is full' });
+    const m = { id: linkId('DMSG'), from: fromKind, name: user.name, text, at: new Date().toISOString(), attachments: atts };
+    th.messages.push(m);
+    audit(user, 'dispatch.message', th.dispatcherId, (fromKind === 'admin' ? 'Team → dispatcher' : 'dispatcher → Team') + (atts.length ? ' with ' + atts.length + ' file(s): ' + atts.map(a => a.name).join(', ').slice(0, 120) : ': ' + text.slice(0, 120)));
+    if (fromKind === 'admin') notify(th.dispatcherId, 'message', 'The Team sent you a message in Dispatch.', '#dispatch');
+    else notifyAdmins('message', 'Dispatch: new message from ' + user.name + '.');
+    save();
+    return send(res, 201, { ok: true, message: pubDispatchMessage(m) });
+  }
+  if (p === '/api/dispatch/thread' && req.method === 'GET') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const th = dispatchThreadOf(user.id);
+    return send(res, 200, { ok: true, messages: th.messages.map(pubDispatchMessage) });
+  }
+  if (p === '/api/dispatch/thread/messages' && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    return postDispatchMessage(req, res, dispatchThreadOf(user.id), 'dispatcher');
+  }
+  const dispThreadMatch = p.match(/^\/api\/admin\/dispatchers\/([\w-]+)\/thread$/);
+  if (dispThreadMatch && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const d = db.users.find(u => u.id === dispThreadMatch[1] && u.role === 'dispatcher');
+    if (!d) return send(res, 404, { error: 'dispatcher not found' });
+    const th = dispatchThreadOf(d.id);
+    return send(res, 200, { ok: true, messages: th.messages.map(pubDispatchMessage) });
+  }
+  const dispThreadMsgMatch = p.match(/^\/api\/admin\/dispatchers\/([\w-]+)\/thread\/messages$/);
+  if (dispThreadMsgMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const d = db.users.find(u => u.id === dispThreadMsgMatch[1] && u.role === 'dispatcher');
+    if (!d) return send(res, 404, { error: 'dispatcher not found' });
+    return postDispatchMessage(req, res, dispatchThreadOf(d.id), 'admin');
+  }
+  const dispFileMatch = p.match(/^\/api\/dispatch\/files\/([\w-]+)$/);
+  if (dispFileMatch && req.method === 'GET') {
+    if (!requireRole(user, ['admin', 'dispatcher'], res)) return;
+    let found = null, ownerId = null;
+    for (const th of (db.dispatchThreads || [])) { const a = (th.messages || []).reduce((acc, m) => acc || (m.attachments || []).find(x => x.id === dispFileMatch[1]) || null, null); if (a) { found = a; ownerId = th.dispatcherId; break; } }
+    if (!found) return send(res, 404, { error: 'file not found' });
+    // The channel's core rule: a dispatcher downloads ONLY what was
+    // sent on HIS thread. Gabriel (admin) can pull any channel file.
+    if (user.role === 'dispatcher' && ownerId !== user.id) return send(res, 403, { error: 'not allowed' });
+    const buf = Buffer.from(found.dataUrl.slice(found.dataUrl.indexOf(',') + 1), 'base64');
+    res.writeHead(200, { 'Content-Type': found.mime, 'Content-Length': buf.length, 'Content-Disposition': 'inline; filename="' + String(found.name).replace(/[^a-zA-Z0-9._-]+/g, '_') + '"' });
+    return res.end(buf);
+  }
+
+  // ---------- v125 DISPATCH (Part 2 routes: active work orders) ----------
+  // Gabriel's admin list shows EVERY active work order with live
+  // status; the dispatcher's list shows his plate + the unassigned
+  // pool. Both sides create (the dispatcher's form is the filtered
+  // field set by construction — the banned-field gate in
+  // createWorkOrder applies to both) and both sides move statuses:
+  // the dispatcher only his own (or by claiming an unassigned WO into
+  // 'asignada', which puts it on his plate); Gabriel any. A closed WO
+  // reopens only from Gabriel's side.
+  if (p === '/api/admin/work-orders' && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    return send(res, 200, { ok: true, statuses: WO_STATUSES, radiusMiles: WO_RADIUS_MILES, workOrders: workOrdersOf().slice().reverse().map(wo => pubWorkOrder(wo, false)) });
+  }
+  if (p === '/api/admin/work-orders' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    return createWorkOrder(req, res, user);
+  }
+  const woAdminMapMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)\/map$/);
+  if (woAdminMapMatch && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const wo = workOrdersOf().find(x => x.id === woAdminMapMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    return send(res, 200, { ok: true, map: await workOrderMap(wo, false) });
+  }
+  const woAdminMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)$/);
+  if (woAdminMatch && req.method === 'PATCH') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const wo = workOrdersOf().find(x => x.id === woAdminMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    const b = await readBody(req);
+    if (b.paymentType === 'cash' || b.paymentType === 'app') { wo.paymentType = b.paymentType; audit(user, 'workorder.payment_type', wo.id, 'payment type -> ' + wo.paymentType); }
+    if (b.dispatcherId !== undefined) {
+      const nd = String(b.dispatcherId || '');
+      if (nd) { const d = db.users.find(u => u.id === nd && u.role === 'dispatcher'); if (!d) return send(res, 400, { error: 'unknown dispatcher' }); }
+      if (nd !== (wo.dispatcherId || '')) {
+        const was = wo.dispatcherId || '';
+        wo.dispatcherId = nd;
+        wo.updatedAt = new Date().toISOString();
+        audit(user, 'workorder.assign', wo.id, (was || 'unassigned') + ' → ' + (nd || 'unassigned') + ' — ' + wo.title);
+        if (nd) notify(nd, 'message', 'Work order assigned to your plate: ' + wo.title, '#dispatch');
+      }
+    }
+    if (b.status !== undefined) {
+      if (!WO_STATUSES.includes(b.status)) return send(res, 400, { error: 'unknown status — use one of: ' + WO_STATUSES.join(', ') });
+      if (b.status !== wo.status) setWorkOrderStatus(wo, b.status, user);
+    }
+    save();
+    return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) });
+  }
+  if (p === '/api/dispatch/work-orders' && req.method === 'GET') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    return send(res, 200, { ok: true, statuses: WO_STATUSES, radiusMiles: WO_RADIUS_MILES, workOrders: workOrdersOf().filter(wo => woVisibleToDispatcher(wo, user)).slice().reverse().map(wo => pubWorkOrder(wo, true)) });
+  }
+  if (p === '/api/dispatch/work-orders' && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    return createWorkOrder(req, res, user);
+  }
+  const woDispMapMatch = p.match(/^\/api\/dispatch\/work-orders\/([\w-]+)\/map$/);
+  if (woDispMapMatch && req.method === 'GET') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const wo = workOrdersOf().find(x => x.id === woDispMapMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    if (!woVisibleToDispatcher(wo, user)) return send(res, 403, { error: 'not your work order' });
+    return send(res, 200, { ok: true, map: await workOrderMap(wo, true) });
+  }
+  const woDispMatch = p.match(/^\/api\/dispatch\/work-orders\/([\w-]+)$/);
+  if (woDispMatch && req.method === 'PATCH') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const wo = workOrdersOf().find(x => x.id === woDispMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    if (wo.dispatcherId && wo.dispatcherId !== user.id) return send(res, 403, { error: 'not your work order' });
+    const b = await readBody(req);
+    if ((b.paymentType === 'cash' || b.paymentType === 'app') && b.status === undefined) { wo.paymentType = b.paymentType; wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.payment_type', wo.id, 'payment type -> ' + wo.paymentType); save(); return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, true) }); }
+    if (b.paymentType === 'cash' || b.paymentType === 'app') wo.paymentType = b.paymentType;
+    if (!WO_STATUSES.includes(b.status)) return send(res, 400, { error: 'unknown status — use one of: ' + WO_STATUSES.join(', ') });
+    if (wo.status === 'cerrada') return send(res, 400, { error: 'a closed work order can only be reopened by Gabriel' });
+    if (!wo.dispatcherId) {
+      // The unassigned pool: the only move is claiming it onto his own
+      // plate, which IS the 'asignada' step of the pipeline.
+      if (b.status !== 'asignada') return send(res, 403, { error: 'this work order is unassigned — claim it first (move it to asignada)' });
+      wo.dispatcherId = user.id;
+      audit(user, 'workorder.assign', wo.id, 'claimed from the unassigned pool — ' + wo.title);
+    }
+    if (b.status !== wo.status) setWorkOrderStatus(wo, b.status, user);
+    save();
+    return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, true) });
+  }
+
+  // ---------- v125 Part 3: one-tap templates + message relay ----------
+  // Gabriel approves the copy ONCE; the dispatcher (and Gabriel) only
+  // fire it. Both endpoints RENDER server-side from the live record —
+  // the app sends nothing itself (the v110/v120 doctrine): the caller
+  // copies the text or opens the relay link in his own channel, and
+  // every render is audit-logged under the actor's name (spec §1).
+  // The hard rules ride inside the builders:
+  // - tech outreach carries NO price and NO site address — intro +
+  //   city + scope + the ask (the settled dispatch sequence);
+  // - the sub-brief carries ONLY the sub-brief field set (site
+  //   address, scope, on-site contact, photo/report-back
+  //   instructions) — never a client phone, email or billing id;
+  // - the deposit nudge IS v110's cartReminderText verbatim (same
+  //   cartSplit math, same cart link, the cart's own language);
+  // - the review ask uses the official configured Google link and is
+  //   the same ask for every completed paid job — no rating
+  //   filtering, ever (Google policy + Gabriel's policy-proof rule).
+  const DISPATCH_TEMPLATE_KINDS = ['tech_outreach', 'pay_offer', 'sub_brief', 'deposit_nudge', 'review_ask'];
+  function tplLang(b, rec) { if (b && (b.lang === 'es' || b.lang === 'en')) return b.lang; return (rec && rec.lang === 'es') ? 'es' : 'en'; }
+  function tplFirst(name) { return String(name || '').trim().split(/\s+/)[0] || ''; }
+  function tplTechOutreach(city, scope, lang) {
+    if (lang === 'es') return 'Hola, te escribe el equipo de despacho de General Handyman Solutions, aquí en Fairfield/Suisun. Tenemos un trabajo en ' + city + ': ' + scope + '. ¿Puedes ir a verlo? Respóndenos aquí y te mandamos los detalles.';
+    return 'Hi, this is the dispatch team at General Handyman Solutions here in Fairfield/Suisun. We have a job in ' + city + ': ' + scope + '. Can you go take a look at it? Reply here and we will send you the details.';
+  }
+  function tplPayOffer(amt, service, lang) {
+    const a = '$' + Number(amt).toFixed(2);
+    if (lang === 'es') return 'Buenas noticias — el trabajo es tuyo si te sirve el pago: ' + a + (service ? ' por ' + service : '') + ' (nuestra tarifa de técnico es $50/hr, mínimo $50). Confírmame aquí y te mandamos el brief del trabajo con la dirección y los detalles.';
+    return 'Good news — the job is yours if the pay works: ' + a + (service ? ' for ' + service : '') + ' (our tech rate is $50/hr, $50 minimum). Confirm here and we will send the job brief with the address and the details.';
+  }
+  function tplSubBrief(f, lang) {
+    const instr = f.instructions || (lang === 'es' ? 'Toma fotos de ANTES y DESPUÉS en la app, y repórtale a Gabriel cuando el trabajo esté hecho.' : 'Take BEFORE and AFTER photos in the app, and report back to Gabriel when the job is done.');
+    const lines = [];
+    lines.push((lang === 'es' ? 'Brief del trabajo' : 'Job brief') + (f.title ? ' — ' + f.title : ''));
+    lines.push((lang === 'es' ? 'Sitio: ' : 'Site: ') + f.address + (f.city ? ', ' + f.city : ''));
+    lines.push((lang === 'es' ? 'Alcance: ' : 'Scope: ') + f.scope);
+    if (f.onsiteContact) lines.push((lang === 'es' ? 'Contacto en sitio: ' : 'On-site contact: ') + f.onsiteContact);
+    lines.push((lang === 'es' ? 'Fotos y reporte: ' : 'Photos & report-back: ') + instr);
+    return lines.join('\n');
+  }
+  function tplReviewAsk(r, lang) {
+    const first = tplFirst(r.customerName);
+    const svc = r.service || '';
+    const url = googleReviewUrl();
+    if (lang === 'es') return 'Hola' + (first ? ' ' + first : '') + ', te escribimos de General Handyman Solutions. Tu trabajo' + (svc ? ' (' + svc + ')' : '') + ' quedó pagado por completo — ¡gracias por confiar en nuestro equipo! Si nos lo ganamos, una reseña rápida en Google nos ayuda muchísimo y ayuda a que tus vecinos nos encuentren: ' + url;
+    return 'Hi' + (first ? ' ' + first : '') + ', this is General Handyman Solutions. Your job' + (svc ? ' (' + svc + ')' : '') + ' is paid in full — thank you for trusting our team! If we earned it, a quick Google review means the world to us and helps neighbors find us: ' + url;
+  }
+  function tplRelayEstimate(r) {
+    const first = tplFirst(r.customerName);
+    const link = estimatePageLink(r);
+    if (r.lang === 'es') return 'Hola' + (first ? ' ' + first : '') + ', te escribimos de General Handyman Solutions. Aquí está el link de tu estimado/orden: ' + link + ' — revísalo ahí y nos dices. ¿Preguntas? Texto/llamada (707) 862-3773.';
+    return 'Hi' + (first ? ' ' + first : '') + ', this is General Handyman Solutions. Here is your estimate/order link: ' + link + ' — review it there and let us know. Questions? Text/call (707) 862-3773.';
+  }
+  if (p === '/api/dispatch/templates' && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher', 'admin'], res)) return;
+    const b = await readBody(req);
+    const kind = String(b.kind || '');
+    if (!DISPATCH_TEMPLATE_KINDS.includes(kind)) return send(res, 400, { error: 'unknown template kind' });
+    let text = '';
+    if (kind === 'tech_outreach' || kind === 'sub_brief') {
+      let f = { title: cleanText(b.title, 200), city: cleanText(b.city, 80), scope: cleanText(b.scope, 2000), address: cleanText(b.address, 300), onsiteContact: cleanText(b.onsiteContact, 120), instructions: cleanText(b.instructions, 2000) };
+      if (b.ref) {
+        const wo = workOrdersOf().find(x => x.id === b.ref);
+        if (!wo) return send(res, 404, { error: 'work order not found' });
+        if (user.role === 'dispatcher' && !woVisibleToDispatcher(wo, user)) return send(res, 403, { error: 'not your work order' });
+        f = { title: wo.title || '', city: wo.city || '', scope: wo.scope || '', address: wo.address || '', onsiteContact: wo.onsiteContact || '', instructions: wo.instructions || '' };
+      }
+      if (kind === 'tech_outreach') {
+        if (!f.city || !f.scope) return send(res, 400, { error: 'city and scope are required for the tech outreach' });
+        text = tplTechOutreach(f.city, f.scope, tplLang(b, null));
+      } else {
+        if (!f.address || !f.scope) return send(res, 400, { error: 'a site address and scope are required for the brief' });
+        text = tplSubBrief(f, tplLang(b, null));
+      }
+    }
+    else if (kind === 'pay_offer') {
+      let amt = Number(b.payOffer), svc = cleanText(b.service, 120);
+      if (b.ref) {
+        const j = (db.jobs || []).find(x => x.id === b.ref);
+        if (j) { if (!(amt > 0)) amt = Number(j.payOffer) || 0; if (!svc) svc = j.service || ''; }
+      }
+      if (!(amt > 0)) return send(res, 400, { error: 'a pay amount is required for the pay offer' });
+      text = tplPayOffer(amt, svc, tplLang(b, null));
+    }
+    else if (kind === 'deposit_nudge') {
+      const c = cartsOf().find(x => x.id === b.ref);
+      if (!c) return send(res, 404, { error: 'cart not found' });
+      text = cartReminderText(c);
+    }
+    else if (kind === 'review_ask') {
+      const r = (db.requests || []).find(x => x.id === b.ref);
+      if (!r) return send(res, 404, { error: 'request not found' });
+      text = tplReviewAsk(r, tplLang(b, r));
+    }
+    audit(user, 'dispatch.template', String(b.ref || ''), kind + ' rendered (' + user.role + ')');
+    return send(res, 200, { ok: true, kind, text });
+  }
+  // The one-tap relay: builds the WhatsApp / SMS deep links for ONE
+  // record, server-side. The phone never rides a list payload (the
+  // Phase A projection stands) — it leaves the server only inside
+  // these links, on an explicit tap by Gabriel or the dispatcher,
+  // which IS the follow-up tool of the job. The prefilled text always
+  // carries the record's direct link (/cart/<id> or /estimate/<id>).
+  if (p === '/api/dispatch/relay' && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher', 'admin'], res)) return;
+    const b = await readBody(req);
+    const kind = String(b.kind || ''), ref = String(b.ref || '');
+    let phone = '', text = '';
+    if (kind === 'cart') {
+      const c = cartsOf().find(x => x.id === ref);
+      if (!c) return send(res, 404, { error: 'cart not found' });
+      phone = c.customerPhone || (c.customer || {}).phone || '';
+      text = cartReminderText(c);
+    } else if (kind === 'order') {
+      const r = (db.requests || []).find(x => x.id === ref);
+      if (!r) return send(res, 404, { error: 'request not found' });
+      phone = r.customerPhone || '';
+      text = tplRelayEstimate(r);
+    } else if (kind === 'lead') {
+      const e = crmAllCustomers().find(x => x.key === ref);
+      if (!e) return send(res, 404, { error: 'lead not found' });
+      phone = e.phone || '';
+      text = crmReactivationText(e);
+    } else if (kind === 'job') {
+      const j = (db.jobs || []).find(x => x.id === ref);
+      if (!j) return send(res, 404, { error: 'job not found' });
+      const r = j.requestId ? (db.requests || []).find(x => x.id === j.requestId) : null;
+      if (!r) return send(res, 400, { error: 'this job has no linked order to message' });
+      phone = r.customerPhone || '';
+      text = tplRelayEstimate(r);
+    } else if (kind === 'wo') {
+      const wo = workOrdersOf().find(x => x.id === ref);
+      if (!wo) return send(res, 404, { error: 'work order not found' });
+      if (user.role === 'dispatcher' && !woVisibleToDispatcher(wo, user)) return send(res, 403, { error: 'not your work order' });
+      // A work order NEVER holds a phone (sub-brief rule) — the relay
+      // resolves through its linked order, or there is nothing to tap.
+      const r = wo.linkedRequestId ? (db.requests || []).find(x => x.id === wo.linkedRequestId) : null;
+      if (!r) return send(res, 400, { error: 'this work order has no linked order to message' });
+      phone = r.customerPhone || '';
+      text = tplRelayEstimate(r);
+    } else return send(res, 400, { error: 'unknown relay kind' });
+    const digits = String(phone || '').replace(/\D/g, '');
+    const full = digits.length === 10 ? '1' + digits : digits;
+    if (!/^1\d{10}$/.test(full)) return send(res, 400, { error: 'no valid phone on file for this ' + kind });
+    audit(user, 'dispatch.relay', ref, kind + ' relay built (' + user.role + ')');
+    return send(res, 200, { ok: true, kind, text, waUrl: 'https://wa.me/' + full + '?text=' + encodeURIComponent(text), smsUrl: 'sms:+' + full + '?&body=' + encodeURIComponent(text) });
+  }
+
+  // =====================================================================
+  // v125 PART 4 — TECH OFFERS + ASSIGNMENT (spec §8). From a work order
+  // (or a paid order that still needs a tech), the job is offered ONLY
+  // to active techs whose base measures within WO_RADIUS_MILES (25) of
+  // the job site, nearest first — the Part 2 matcher, reused. The FIRST
+  // tech to confirm gets the job; confirming (or a direct two-tap
+  // assign) lands him on a REAL job record with the pay model applied
+  // ($50/hr, $50 minimum, yard visits $50 flat — resolveOfferPay) and
+  // the dispatcher attribution stamped (admin / a named dispatcher /
+  // the bot — Gabriel 2026-12-07: the primary dispatcher is the GHS
+  // bot, so the attribution kind 'bot' is a first-class value and a
+  // dispatcher account can be minted as the bot with isBot).
+  // Dispatcher payloads keep the Phase A wall: an offer served to a
+  // dispatcher carries NO pay amount (he types it when offering; it is
+  // never served back), no customer phone/email, no Stripe ids. Work
+  // orders carry paymentType ('app' | 'cash') and the marker rides the
+  // job, so a cash job never waits on a Stripe payment downstream
+  // (Part 5 reads it).
+  // =====================================================================
+  function jobOffersOf() { if (!Array.isArray(db.jobOffers)) db.jobOffers = []; return db.jobOffers; }
+  function attributionOf(u) {
+    if (!u) return { kind: 'admin', id: '', name: 'GHS' };
+    if (u.role === 'dispatcher') return { kind: u.isBot ? 'bot' : 'dispatcher', id: u.id, name: u.name || '' };
+    return { kind: 'admin', id: u.id, name: u.name || 'Gabriel' };
+  }
+  function menuServiceIdOf(r) {
+    if (!r || !r.menuOrder) return '';
+    if (r.menuOrder.serviceId) return r.menuOrder.serviceId;
+    const it = Array.isArray(r.menuOrder.items) ? r.menuOrder.items.find(x => x && x.serviceId) : null;
+    return it ? it.serviceId : '';
+  }
+  function resolveOfferPay(body, fallbackServiceId) {
+    if (body && body.flatYard === true) return { payOffer: 50, basis: 'yard visit — $50 flat' };
+    if (body && Number(body.payOffer) > 0) return { payOffer: money(body.payOffer), basis: 'amount set at dispatch' };
+    if (body && Number(body.hours) > 0) return { payOffer: Math.max(50, money(50 * Number(body.hours))), basis: Number(body.hours) + ' h × $50/hr' };
+    const sid = (body && cleanText(body.serviceId, 60)) || fallbackServiceId || '';
+    if (sid && (SERVICE_HOURS[sid] !== undefined || SERVICE_PAY_FLAT[sid] !== undefined)) return { payOffer: standardServicePay(sid), basis: 'menu service ' + sid };
+    return { payOffer: 50, basis: 'short-job minimum' };
+  }
+  function pubOffer(o, audience) {
+    const v = { id: o.id, kind: o.kind, woId: o.woId || '', jobId: o.jobId || '', workerId: o.workerId, workerName: o.workerName, miles: o.miles, status: o.status, direct: !!o.direct, createdAt: o.createdAt, respondedAt: o.respondedAt || '', offeredBy: o.offeredBy ? { kind: o.offeredBy.kind, name: o.offeredBy.name || '' } : null };
+    if (audience !== 'dispatcher') { v.payOffer = o.payOffer; v.payBasis = o.payBasis || ''; }
+    return v;
+  }
+  function offersForWo(woId) { return jobOffersOf().filter(o => o.kind === 'wo' && o.woId === woId); }
+  async function techsInRadiusForJob(j) {
+    // The job-side twin of techsInRadiusForWo (same worker set, same
+    // async base-coords lookup, same 25-mile rule) — the site is the
+    // job's geocoded destination.
+    await geocodeJobDestination(j).catch(() => {});
+    const coords = (Number.isFinite(j.destLat) && Number.isFinite(j.destLng)) ? { lat: j.destLat, lng: j.destLng } : null;
+    if (!coords) return { coords: null, offerable: false, radiusMiles: WO_RADIUS_MILES, techs: [], unmeasuredTechs: 0 };
+    const techs = []; let unmeasuredTechs = 0;
+    for (const w of (db.users || []).filter(u => u && u.role === 'worker' && u.status === 'active')) {
+      const wc = await workerBaseCoords(w);
+      if (!wc) { unmeasuredTechs++; continue; }
+      const miles = Math.round(haversineMiles(wc.lat, wc.lng, coords.lat, coords.lng) * 10) / 10;
+      if (miles <= WO_RADIUS_MILES) techs.push({ id: w.id, name: w.name, miles, trade: woTradeOf(w), lat: wc.lat, lng: wc.lng });
+    }
+    techs.sort((a, b) => a.miles - b.miles);
+    return { coords, offerable: techs.length > 0, radiusMiles: WO_RADIUS_MILES, techs, unmeasuredTechs };
+  }
+  function createJobFromWorkOrder(wo, tech, offer) {
+    const now = new Date().toISOString();
+    const r = wo.linkedRequestId ? db.requests.find(x => x.id === wo.linkedRequestId) : null;
+    const job = {
+      id: id('JOB'), requestId: r ? r.id : null, customerId: r ? (r.customerId || '') : '',
+      customerName: r ? (r.name || wo.name || '') : (wo.name || ''), customerPhone: r ? (r.phone || '') : '',
+      service: wo.title, description: wo.scope || '', address: wo.address || '', city: wo.city || '',
+      date: '', time: '', when: '', status: 'Claimed', assignedWorkerId: tech.id, claimedAt: now, createdAt: now,
+      photos: [], beforePhoto: '', afterPhoto: '', photosReceived: false,
+      notes: [wo.instructions || '', wo.onsiteContact ? ('On-site contact: ' + wo.onsiteContact) : ''].filter(Boolean).join(' — '),
+      infoReleased: true, payOffer: offer ? offer.payOffer : 50, soldByWorkerId: '', salesCommission: 0,
+      workOrderId: wo.id, dispatchedBy: offer ? offer.offeredBy : null,
+      paymentType: wo.paymentType === 'cash' ? 'cash' : 'app', cashPaid: false, paidMarked: false,
+      customerPrice: offer && offer.customerPrice ? offer.customerPrice : (wo.customerPrice || null), offerOnly: false, yardVisitId: ''
+    };
+    db.jobs.push(job);
+    geocodeJobDestination(job).catch(() => {});
+    wo.linkedJobId = job.id;
+    wo.status = 'en_curso';
+    wo.history.push({ status: 'en_curso', at: now, by: tech.id, byName: tech.name });
+    notify(tech.id, 'job', 'You got the job: ' + wo.title + ' (' + (wo.city || '') + ') — open it for the address and the brief.', '#wjob=' + job.id);
+    notifyAdmins('dispatch', 'Tech confirmed: ' + tech.name + ' took "' + wo.title + '" (' + (wo.city || '') + ').', { type: 'job', id: job.id });
+    if (wo.dispatcherId && (!offer || !offer.offeredBy || offer.offeredBy.id !== wo.dispatcherId)) notify(wo.dispatcherId, 'dispatch', 'A tech confirmed on your work order "' + wo.title + '": ' + tech.name + '.', '');
+    if (r && r.customerId) notify(r.customerId, 'job', 'Good news — your technician is confirmed for ' + (wo.title || 'your job') + '.', { type: 'job', id: job.id });
+    return job;
+  }
+  function supersedeSiblingOffers(o, now) {
+    for (const sib of jobOffersOf()) {
+      if (sib.id === o.id || sib.status !== 'offered') continue;
+      if ((o.kind === 'wo' && sib.kind === 'wo' && sib.woId === o.woId) || (o.kind === 'job' && sib.kind === 'job' && sib.jobId === o.jobId)) {
+        sib.status = 'superseded'; sib.respondedAt = now;
+        notify(sib.workerId, 'job_offer', 'That job was just confirmed by another tech — thanks for checking. More offers come to the closest techs first.', '#worker');
+      }
+    }
+  }
+  async function makeOffers(user, scope, body) {
+    const m = scope.kind === 'wo' ? await techsInRadiusForWo(scope.wo) : await techsInRadiusForJob(scope.job);
+    if (!m.coords) return { error: 'the job site could not be located — fix the address/city first', code: 422 };
+    let targets = m.techs;
+    if (Array.isArray(body.workerIds) && body.workerIds.length) {
+      targets = [];
+      for (const wid of body.workerIds.map(x => String(x))) {
+        const t = m.techs.find(x => x.id === wid);
+        if (!t) { const w = db.users.find(u => u.id === wid); return { error: (w ? w.name : wid) + ' is not an active tech within ' + WO_RADIUS_MILES + ' miles of the job site', code: 400 }; }
+        targets.push(t);
+      }
+    }
+    if (!targets.length) return { error: 'no active techs within ' + WO_RADIUS_MILES + ' miles of the job site', code: 422 };
+    let fallbackSid = '';
+    if (scope.kind === 'job' && scope.request) fallbackSid = menuServiceIdOf(scope.request);
+    if (scope.kind === 'wo' && scope.wo.linkedRequestId) { const lr = db.requests.find(x => x.id === scope.wo.linkedRequestId); if (lr) fallbackSid = menuServiceIdOf(lr); }
+    const pay = resolveOfferPay(body, fallbackSid);
+    const attr = attributionOf(user);
+    const now = new Date().toISOString();
+    const made = [];
+    for (const t of targets) {
+      const dup = jobOffersOf().find(o => o.status === 'offered' && o.workerId === t.id && ((scope.kind === 'wo' && o.kind === 'wo' && o.woId === scope.wo.id) || (scope.kind === 'job' && o.kind === 'job' && o.jobId === scope.job.id)));
+      if (dup) { made.push(dup); continue; }
+      const o = { id: id('OFF'), kind: scope.kind, woId: scope.kind === 'wo' ? scope.wo.id : '', jobId: scope.kind === 'job' ? scope.job.id : '', workerId: t.id, workerName: t.name, miles: t.miles, payOffer: pay.payOffer, payBasis: pay.basis, customerPrice: Number(body.customerPrice) > 0 ? money(body.customerPrice) : null, status: 'offered', offeredBy: attr, createdAt: now, respondedAt: '' };
+      jobOffersOf().push(o); made.push(o);
+      const title = scope.kind === 'wo' ? scope.wo.title : (scope.job.service || 'Job');
+      const city = scope.kind === 'wo' ? (scope.wo.city || '') : (scope.job.city || '');
+      notify(t.id, 'job_offer', 'New job offer from the GHS Team: ' + title + ' in ' + city + ' — open the app to review it and confirm. First tech to confirm gets it.', '#worker');
+    }
+    if (scope.kind === 'wo') scope.wo.offeredBy = attr;
+    if (scope.kind === 'job') scope.job.payOffer = pay.payOffer;
+    audit(user, 'dispatch.offer', scope.kind === 'wo' ? scope.wo.id : scope.job.id, made.length + ' offer(s) @ usd ' + pay.payOffer + ' (' + pay.basis + ') by ' + attr.kind);
+    save();
+    return { offers: made, pay };
+  }
+  async function offerWorkOrder(user, wo, body) {
+    if (wo.linkedJobId) return { error: 'this work order already has a job — the tech is set', code: 409 };
+    return makeOffers(user, { kind: 'wo', wo }, body);
+  }
+  async function assignWorkOrder(user, wo, body) {
+    if (wo.linkedJobId) return { error: 'this work order already has a job — the tech is set', code: 409 };
+    const m = await techsInRadiusForWo(wo);
+    if (!m.coords) return { error: 'the job site could not be located — fix the address/city first', code: 422 };
+    const t = m.techs.find(x => x.id === String(body.workerId || ''));
+    if (!t) { const w = db.users.find(u => u.id === String(body.workerId || '')); return { error: (w ? w.name : 'that worker') + ' is not an active tech within ' + WO_RADIUS_MILES + ' miles of the job site', code: 400 }; }
+    const tech = db.users.find(u => u.id === t.id);
+    const linkedReq = wo.linkedRequestId ? db.requests.find(x => x.id === wo.linkedRequestId) : null;
+    const pay = resolveOfferPay(body, menuServiceIdOf(linkedReq));
+    const attr = attributionOf(user);
+    const now = new Date().toISOString();
+    const offer = { payOffer: pay.payOffer, payBasis: pay.basis, offeredBy: attr, customerPrice: Number(body.customerPrice) > 0 ? money(body.customerPrice) : null };
+    const job = createJobFromWorkOrder(wo, tech, offer);
+    jobOffersOf().push({ id: id('OFF'), kind: 'wo', woId: wo.id, jobId: job.id, workerId: tech.id, workerName: tech.name, miles: t.miles, payOffer: pay.payOffer, payBasis: pay.basis, customerPrice: offer.customerPrice, status: 'confirmed', direct: true, offeredBy: attr, createdAt: now, respondedAt: now });
+    audit(user, 'dispatch.assign', wo.id, 'direct assign to ' + tech.name + ' -> job ' + job.id + ' by ' + attr.kind);
+    save();
+    return { job };
+  }
+  function jobFromRequestForDispatch(r) {
+    const totalInfo = requestFinalTotal(r);
+    const job = {
+      id: id('JOB'), requestId: r.id, customerId: r.customerId || '', customerName: r.name || '', customerPhone: r.phone || '',
+      service: r.service || (r.menuOrder ? (r.menuOrder.serviceId || 'Job') : 'Job'), description: r.details || '', address: r.address || '', city: r.city || '',
+      date: r.date || '', time: r.time || '', when: r.when || '', status: 'Open', assignedWorkerId: '', claimedAt: '', createdAt: new Date().toISOString(),
+      photos: [], beforePhoto: '', afterPhoto: '', photosReceived: false, notes: r.notes || '', infoReleased: false,
+      payOffer: 0, soldByWorkerId: '', salesCommission: 0, workOrderId: '', dispatchedBy: null,
+      paymentType: 'app', cashPaid: false, paidMarked: false, customerPrice: totalInfo.total || null, offerOnly: true, yardVisitId: ''
+    };
+    db.jobs.push(job);
+    return job;
+  }
+  function orderMoneyIn(r) { return requestIsPaid(r) || (r.payment && r.payment.status === 'deposit'); }
+  async function offerOrder(user, r, body) {
+    if (db.jobs.some(j => j.requestId === r.id)) return { error: 'this order already has a job', code: 409 };
+    if (!orderMoneyIn(r)) return { error: 'this order has no deposit or payment in yet — offers start once the money is in', code: 400 };
+    const job = jobFromRequestForDispatch(r);
+    const out = await makeOffers(user, { kind: 'job', job, request: r }, body);
+    if (out.error) { db.jobs = db.jobs.filter(j => j.id !== job.id); return out; }
+    return { job, offers: out.offers };
+  }
+  async function assignOrder(user, r, body) {
+    if (db.jobs.some(j => j.requestId === r.id)) return { error: 'this order already has a job', code: 409 };
+    if (!orderMoneyIn(r)) return { error: 'this order has no deposit or payment in yet — assignment starts once the money is in', code: 400 };
+    const job = jobFromRequestForDispatch(r);
+    const m = await techsInRadiusForJob(job);
+    if (!m.coords) { db.jobs = db.jobs.filter(j => j.id !== job.id); return { error: 'the job site could not be located — fix the address/city first', code: 422 }; }
+    const t = m.techs.find(x => x.id === String(body.workerId || ''));
+    if (!t) { db.jobs = db.jobs.filter(j => j.id !== job.id); const w = db.users.find(u => u.id === String(body.workerId || '')); return { error: (w ? w.name : 'that worker') + ' is not an active tech within ' + WO_RADIUS_MILES + ' miles of the job site', code: 400 }; }
+    const pay = resolveOfferPay(body, menuServiceIdOf(r));
+    const attr = attributionOf(user);
+    const now = new Date().toISOString();
+    job.payOffer = pay.payOffer; job.offerOnly = false; job.status = 'Claimed'; job.assignedWorkerId = t.id; job.claimedAt = now; job.infoReleased = true; job.dispatchedBy = attr;
+    jobOffersOf().push({ id: id('OFF'), kind: 'job', woId: '', jobId: job.id, workerId: t.id, workerName: t.name, miles: t.miles, payOffer: pay.payOffer, payBasis: pay.basis, customerPrice: null, status: 'confirmed', direct: true, offeredBy: attr, createdAt: now, respondedAt: now });
+    notify(t.id, 'job', 'The Team assigned you a job: ' + job.service + ' (' + job.city + ') — open it for the address and the brief.', '#wjob=' + job.id);
+    if (r.customerId) notify(r.customerId, 'job', 'Good news — your technician is confirmed for ' + job.service + '.', { type: 'job', id: job.id });
+    audit(user, 'dispatch.assign', job.id, 'order direct assign to ' + t.name + ' by ' + attr.kind);
+    save();
+    return { job };
+  }
+  const woOfferDispMatch = p.match(/^\/api\/dispatch\/work-orders\/([\w-]+)\/(offer|assign)$/);
+  if (woOfferDispMatch && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const wo = workOrdersOf().find(w => w.id === woOfferDispMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    if (wo.dispatcherId && wo.dispatcherId !== user.id) return send(res, 403, { error: 'this work order is on another dispatcher\'s plate' });
+    const b = await readBody(req);
+    if (!wo.dispatcherId) wo.dispatcherId = user.id; // offering from the pool puts the case on his plate
+    const out = woOfferDispMatch[2] === 'offer' ? await offerWorkOrder(user, wo, b) : await assignWorkOrder(user, wo, b);
+    if (out.error) return send(res, out.code || 400, { error: out.error });
+    if (out.job) return send(res, 200, { ok: true, jobId: out.job.id, workOrder: pubWorkOrder(wo, true) });
+    return send(res, 200, { ok: true, offers: out.offers.map(o => pubOffer(o, 'dispatcher')) });
+  }
+  const woOfferAdminMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)\/(offer|assign)$/);
+  if (woOfferAdminMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const wo = workOrdersOf().find(w => w.id === woOfferAdminMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    const b = await readBody(req);
+    const out = woOfferAdminMatch[2] === 'offer' ? await offerWorkOrder(user, wo, b) : await assignWorkOrder(user, wo, b);
+    if (out.error) return send(res, out.code || 400, { error: out.error });
+    if (out.job) return send(res, 200, { ok: true, job: publicJob(out.job, user), workOrder: pubWorkOrder(wo, false) });
+    return send(res, 200, { ok: true, offers: out.offers.map(o => pubOffer(o, 'admin')) });
+  }
+  const ordOfferDispMatch = p.match(/^\/api\/dispatch\/orders\/([\w-]+)\/(offer|assign)$/);
+  if (ordOfferDispMatch && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const r = db.requests.find(x => x.id === ordOfferDispMatch[1]);
+    if (!r) return send(res, 404, { error: 'order not found' });
+    const b = await readBody(req);
+    const out = ordOfferDispMatch[2] === 'offer' ? await offerOrder(user, r, b) : await assignOrder(user, r, b);
+    if (out.error) return send(res, out.code || 400, { error: out.error });
+    if (ordOfferDispMatch[2] === 'assign') return send(res, 200, { ok: true, jobId: out.job.id });
+    return send(res, 200, { ok: true, jobId: out.job.id, offers: out.offers.map(o => pubOffer(o, 'dispatcher')) });
+  }
+  const ordOfferAdminMatch = p.match(/^\/api\/admin\/orders\/([\w-]+)\/(offer|assign)$/);
+  if (ordOfferAdminMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const r = db.requests.find(x => x.id === ordOfferAdminMatch[1]);
+    if (!r) return send(res, 404, { error: 'order not found' });
+    const b = await readBody(req);
+    const out = ordOfferAdminMatch[2] === 'offer' ? await offerOrder(user, r, b) : await assignOrder(user, r, b);
+    if (out.error) return send(res, out.code || 400, { error: out.error });
+    if (ordOfferAdminMatch[2] === 'assign') return send(res, 200, { ok: true, job: publicJob(out.job, user) });
+    return send(res, 200, { ok: true, job: publicJob(out.job, user), offers: out.offers.map(o => pubOffer(o, 'admin')) });
+  }
+  // --- the tech's side: his offers, first-confirm-wins ---
+  if (p === '/api/me/job-offers' && req.method === 'GET') {
+    if (!requireRole(user, ['worker'], res)) return;
+    const mine = jobOffersOf().filter(o => o.workerId === user.id && o.status === 'offered').map(o => {
+      const v = pubOffer(o, 'worker');
+      if (o.kind === 'wo') { const wo = workOrdersOf().find(w => w.id === o.woId); if (wo) { v.title = wo.title; v.city = wo.city || ''; v.scope = wo.scope || ''; v.paymentType = wo.paymentType || 'app'; } }
+      else { const j = db.jobs.find(x => x.id === o.jobId); if (j) { v.title = j.service || 'Job'; v.city = j.city || ''; v.scope = j.description || ''; v.date = j.date || ''; v.time = j.time || ''; v.paymentType = j.paymentType || 'app'; } }
+      return v;
+    });
+    return send(res, 200, { offers: mine });
+  }
+  const myOfferMatch = p.match(/^\/api\/me\/job-offers\/([\w-]+)\/(confirm|decline)$/);
+  if (myOfferMatch && req.method === 'POST') {
+    if (!requireRole(user, ['worker'], res)) return;
+    if (user.status !== 'active') return send(res, 403, { error: 'worker not active yet' });
+    const o = jobOffersOf().find(x => x.id === myOfferMatch[1] && x.workerId === user.id);
+    if (!o) return send(res, 404, { error: 'offer not found' });
+    const now = new Date().toISOString();
+    if (myOfferMatch[2] === 'decline') {
+      if (o.status !== 'offered') return send(res, 409, { error: 'this offer is no longer open' });
+      o.status = 'declined'; o.respondedAt = now;
+      audit(user, 'dispatch.decline', o.id, o.kind + ' offer declined');
+      save(); return send(res, 200, { ok: true });
+    }
+    if (o.status !== 'offered') return send(res, 409, { error: 'this offer is no longer open' });
+    let job = null;
+    if (o.kind === 'wo') {
+      const wo = workOrdersOf().find(w => w.id === o.woId);
+      if (!wo) return send(res, 404, { error: 'work order not found' });
+      if (wo.linkedJobId) { o.status = 'superseded'; o.respondedAt = now; save(); return send(res, 409, { error: 'another tech already confirmed this job' }); }
+      job = createJobFromWorkOrder(wo, user, o);
+    } else {
+      job = db.jobs.find(x => x.id === o.jobId);
+      if (!job) return send(res, 404, { error: 'job not found' });
+      if (job.assignedWorkerId) { o.status = 'superseded'; o.respondedAt = now; save(); return send(res, 409, { error: 'another tech already confirmed this job' }); }
+      job.assignedWorkerId = user.id; job.status = 'Claimed'; job.claimedAt = now; job.infoReleased = true; job.offerOnly = false; job.dispatchedBy = o.offeredBy;
+      notifyAdmins('dispatch', 'Tech confirmed: ' + user.name + ' took "' + (job.service || 'a job') + '" (' + (job.city || '') + ').', { type: 'job', id: job.id });
+      if (job.customerId) notify(job.customerId, 'job', 'Good news — your technician is confirmed for ' + (job.service || 'your job') + '.', { type: 'job', id: job.id });
+    }
+    o.status = 'confirmed'; o.respondedAt = now; o.jobId = job.id;
+    supersedeSiblingOffers(o, now);
+    audit(user, 'dispatch.confirm', job.id, 'offer ' + o.id + ' confirmed (' + (o.offeredBy ? o.offeredBy.kind : '?') + ' dispatch)');
+    save();
+    return send(res, 200, { ok: true, job: publicJob(job, user) });
+  }
+  // =====================================================================
+  // v125 PART 5 — THE COMMISSION LEDGER (spec §8/§6). A dispatcher's
+  // commission accrues ONLY on jobs stamped with HIS attribution that
+  // reach completed AND paid-in-full, at the admin-editable %
+  // (db.settings.dispatcherCommissionPct, default 5). The $75-flat /
+  // junk exclusion is the captain-parallel rule Gabriel approved as the
+  // build default (captainJobExclusion). A cash job counts as
+  // paid-in-full when Gabriel/admin marks it settled (mark-paid); an
+  // app job follows its order's money (deposit alone is NOT paid in
+  // full). BOT-attributed jobs accrue to NOBODY — the ledger writes an
+  // explicit company_kept entry (amount 0, wouldBe = what the company
+  // kept) instead of erroring or staying silent. Jobs Gabriel
+  // dispatched himself earn no commission. The weekly payout view is
+  // Gabriel's: approve is admin-only and the payout itself stays
+  // manual (USDC) per spec — the app records approval + paid marks.
+  // =====================================================================
+  function dispatchLedgerOf() { if (!Array.isArray(db.dispatchLedger)) db.dispatchLedger = []; return db.dispatchLedger; }
+  function dispatchPayoutsOf() { if (!Array.isArray(db.dispatchPayouts)) db.dispatchPayouts = []; return db.dispatchPayouts; }
+  function dispatchChargedFor(j) {
+    const landed = captainChargedAmount(j);
+    if (landed > 0) return landed;
+    return j.customerPrice ? money(j.customerPrice) : 0;
+  }
+  function jobPaidInFullForDispatch(j) {
+    if (j.paymentType === 'cash') return !!j.cashPaid;
+    const r = j.requestId ? db.requests.find(x => x.id === j.requestId) : null;
+    if (!r) return !!j.paidMarked;
+    if (r.payment && r.payment.status === 'paid') return true;
+    if (r.payment && Array.isArray(r.payment.holds)) {
+      const captured = r.payment.holds.filter(h => h.status === 'captured');
+      if (captured.length) {
+        const totalCents = Number(r.payment.totalCents) || 0;
+        if (!totalCents) return true;
+        return captured.reduce((s, h) => s + (Number(h.amountCents) || 0), 0) >= totalCents;
+      }
+    }
+    return false;
+  }
+  function accrueDispatcherCommission(j) {
+    if (!j || j.status !== 'Done — photos sent') return null;
+    if (j.dispatchCommission) return j.dispatchCommission;
+    const d = j.dispatchedBy;
+    if (!d || !d.kind) { j.dispatchCommission = { skipped: 'no dispatcher attribution on this job' }; return j.dispatchCommission; }
+    if (d.kind === 'admin') { j.dispatchCommission = { skipped: 'dispatched by Gabriel himself — no commission' }; return j.dispatchCommission; }
+    if (!jobPaidInFullForDispatch(j)) return null; // not settled yet — a later sweep retries
+    const r = j.requestId ? db.requests.find(x => x.id === j.requestId) : null;
+    const charged = dispatchChargedFor(j);
+    const pctRaw = Number(db.settings && db.settings.dispatcherCommissionPct);
+    const pct = Number.isFinite(pctRaw) && pctRaw >= 0 && pctRaw <= 100 ? pctRaw : 5;
+    const excl = captainJobExclusion(j, r, charged);
+    const now = new Date().toISOString();
+    if (d.kind === 'bot') {
+      const e = { id: id('DCL'), dispatcherId: d.id || '', dispatcherKind: 'bot', dispatcherName: d.name || 'GHS Bot', jobId: j.id, charged, pct, amount: 0, wouldBe: excl ? 0 : money(charged * pct / 100), status: 'company_kept', note: excl ? ('Bot-dispatched — ' + excl + ', nothing to keep.') : ('Bot-dispatched — the ' + pct + '% stays with the company.'), at: now, payoutId: '' };
+      dispatchLedgerOf().push(e);
+      j.dispatchCommission = { entryId: e.id, amount: 0, companyKept: e.wouldBe, charged, pct, at: now };
+      audit(null, 'dispatch.commission_company_kept', j.id, 'bot dispatch — company keeps usd ' + e.wouldBe);
+      return j.dispatchCommission;
+    }
+    if (excl) { j.dispatchCommission = { skipped: excl }; return j.dispatchCommission; }
+    if (!(charged > 0)) return null; // no money basis yet — a later sweep retries
+    const amount = money(charged * pct / 100);
+    const e = { id: id('DCL'), dispatcherId: d.id, dispatcherKind: 'dispatcher', dispatcherName: d.name || '', jobId: j.id, charged, pct, amount, wouldBe: amount, status: 'accrued', note: '', at: now, payoutId: '' };
+    dispatchLedgerOf().push(e);
+    j.dispatchCommission = { entryId: e.id, amount, charged, pct, at: now };
+    if (d.id) notify(d.id, 'dispatch', 'Commission earned: $' + amount.toFixed(2) + ' (' + pct + '% of $' + charged.toFixed(2) + ') on a completed, paid-in-full job — Gabriel approves payouts weekly.', '');
+    audit(null, 'dispatch.commission', j.id, 'dispatcher ' + (d.name || d.id) + ' +' + amount + ' (' + pct + '% of ' + charged + ')');
+    return j.dispatchCommission;
+  }
+  function sweepDispatcherCommissions() {
+    const now = Date.now();
+    if (now - lastDispatchCommSweepAt < 30000) return;
+    lastDispatchCommSweepAt = now;
+    let changed = false;
+    for (const j of db.jobs) if (j.status === 'Done — photos sent' && !j.dispatchCommission && j.dispatchedBy) { if (accrueDispatcherCommission(j)) changed = true; }
+    if (changed) save();
+  }
+  function pubLedgerEntry(e) { return { id: e.id, dispatcherId: e.dispatcherId || '', dispatcherKind: e.dispatcherKind, dispatcherName: e.dispatcherName || '', jobId: e.jobId, charged: e.charged, pct: e.pct, amount: e.amount, wouldBe: e.wouldBe || 0, status: e.status, note: e.note || '', at: e.at, payoutId: e.payoutId || '' }; }
+  function ledgerTotals(entries) {
+    const t = { accrued: 0, approved: 0, paid: 0, companyKept: 0 };
+    for (const e of entries) {
+      if (e.status === 'accrued') t.accrued = money(t.accrued + e.amount);
+      else if (e.status === 'approved') t.approved = money(t.approved + e.amount);
+      else if (e.status === 'paid') t.paid = money(t.paid + e.amount);
+      else if (e.status === 'company_kept') t.companyKept = money(t.companyKept + (e.wouldBe || 0));
+    }
+    return t;
+  }
+  if (p === '/api/dispatch/ledger' && req.method === 'GET') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const mine = dispatchLedgerOf().filter(e => e.dispatcherId === user.id);
+    return send(res, 200, { pct: dispatcherCommissionPct(), entries: mine.slice(-100).reverse().map(pubLedgerEntry), totals: ledgerTotals(mine) });
+  }
+  if (p === '/api/admin/dispatch-ledger' && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const all = dispatchLedgerOf();
+    const byMap = new Map();
+    for (const e of all) { const k = e.dispatcherKind + ':' + (e.dispatcherId || ''); if (!byMap.has(k)) byMap.set(k, { dispatcherId: e.dispatcherId || '', kind: e.dispatcherKind, name: e.dispatcherName || '', entries: [] }); byMap.get(k).entries.push(e); }
+    const byDispatcher = [...byMap.values()].map(g => ({ dispatcherId: g.dispatcherId, kind: g.kind, name: g.name, totals: ledgerTotals(g.entries) }));
+    return send(res, 200, { pct: dispatcherCommissionPct(), entries: all.slice(-200).reverse().map(pubLedgerEntry), payouts: dispatchPayoutsOf().slice(-50).reverse(), byDispatcher });
+  }
+  if (p === '/api/admin/dispatch-ledger/approve' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const b = await readBody(req);
+    const did = String(b.dispatcherId || '');
+    if (!did) return send(res, 400, { error: 'dispatcherId required' });
+    const due = dispatchLedgerOf().filter(e => e.dispatcherId === did && e.dispatcherKind === 'dispatcher' && e.status === 'accrued');
+    if (!due.length) return send(res, 400, { error: 'nothing accrued to approve for this dispatcher' });
+    const amount = money(due.reduce((s, e) => s + e.amount, 0));
+    const payout = { id: id('DCP'), dispatcherId: did, dispatcherName: due[0].dispatcherName || '', amount, entryIds: due.map(e => e.id), status: 'approved', approvedBy: user.id, approvedAt: new Date().toISOString(), paidAt: '' };
+    dispatchPayoutsOf().push(payout);
+    for (const e of due) { e.status = 'approved'; e.payoutId = payout.id; }
+    audit(user, 'dispatch.payout_approve', payout.id, 'approved usd ' + amount + ' for dispatcher ' + did + ' (' + due.length + ' jobs) — the payout itself stays manual (USDC)');
+    save();
+    return send(res, 200, { ok: true, payout });
+  }
+  const payoutPaidMatch = p.match(/^\/api\/admin\/dispatch-ledger\/payouts\/([\w-]+)\/paid$/);
+  if (payoutPaidMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const payout = dispatchPayoutsOf().find(x => x.id === payoutPaidMatch[1]);
+    if (!payout) return send(res, 404, { error: 'payout not found' });
+    if (payout.status === 'paid') return send(res, 409, { error: 'this payout is already marked paid' });
+    payout.status = 'paid'; payout.paidAt = new Date().toISOString();
+    for (const e of dispatchLedgerOf()) if (e.payoutId === payout.id) e.status = 'paid';
+    audit(user, 'dispatch.payout_paid', payout.id, 'marked paid (manual/USDC) usd ' + payout.amount);
+    save();
+    return send(res, 200, { ok: true, payout });
+  }
+  const markPaidMatch = p.match(/^\/api\/admin\/jobs\/([\w-]+)\/mark-paid$/);
+  if (markPaidMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const j = db.jobs.find(x => x.id === markPaidMatch[1]);
+    if (!j) return send(res, 404, { error: 'job not found' });
+    const b = await readBody(req);
+    const paid = b.paid !== false;
+    j.cashPaid = paid; j.paidMarked = paid;
+    j.paidMarkedAt = paid ? new Date().toISOString() : '';
+    j.paidMarkedBy = paid ? user.id : '';
+    if (paid) accrueDispatcherCommission(j);
+    audit(user, 'job.mark_paid', j.id, paid ? 'marked settled by Gabriel (cash / off-app money)' : 'settled mark removed');
+    save();
+    return send(res, 200, { ok: true, job: publicJob(j, user), dispatchCommission: j.dispatchCommission || null, paidInFull: jobPaidInFullForDispatch(j) });
+  }
+  // =====================================================================
+  // v125 PART 6 — "SEND IT TO GABRIEL" (spec §8/§5). From any
+  // dispatcher surface (a queue row, a work order, the sealed channel)
+  // one tap escalates the case to Gabriel with the full context the
+  // server can honestly attach: what it is, the queue/WO facts behind
+  // it, the dispatcher's own note on why it needs him, and the sealed
+  // thread / WO linked by id. The dispatcher-side copy stays honest
+  // that Gabriel decides. Gabriel reads every escalation in ONE admin
+  // place (open first) and resolves them there; the dispatcher sees
+  // the status of his own escalations.
+  // =====================================================================
+  function dispatchEscalationsOf() { if (!Array.isArray(db.dispatchEscalations)) db.dispatchEscalations = []; return db.dispatchEscalations; }
+  function pubEscalation(e) { return { id: e.id, fromId: e.fromId, fromName: e.fromName, fromKind: e.fromKind || '', kind: e.kind, ref: e.ref, title: e.title, context: e.context, note: e.note || '', threadId: e.threadId || '', woId: e.woId || '', status: e.status, createdAt: e.createdAt, resolvedAt: e.resolvedAt || '' }; }
+  function buildEscalation(user, b) {
+    const kind = cleanText(b.kind, 20);
+    const ref = cleanText(b.ref, 80);
+    const note = cleanText(b.note, 500);
+    const myThreadId = user.role === 'dispatcher' ? ((dispatchThreadOf(user.id) || {}).id || '') : '';
+    if (kind === 'wo') {
+      const wo = workOrdersOf().find(w => w.id === ref);
+      if (!wo) return { error: 'work order not found', code: 404 };
+      if (user.role === 'dispatcher' && wo.dispatcherId && wo.dispatcherId !== user.id) return { error: 'this work order is on another dispatcher\'s plate', code: 403 };
+      return { kind, ref, title: wo.title + (wo.city ? ' (' + wo.city + ')' : ''), context: 'Work order · status ' + wo.status + (wo.linkedJobId ? ' · a tech already confirmed' : ' · no tech confirmed yet') + (wo.scope ? ' · ' + String(wo.scope).slice(0, 140) : ''), note, woId: wo.id, threadId: myThreadId };
+    }
+    if (kind === 'thread') {
+      if (user.role !== 'dispatcher') return { error: 'only a dispatcher escalates from the channel', code: 400 };
+      const th = dispatchThreadOf(user.id);
+      return { kind, ref: th ? th.id : '', title: 'Dispatcher channel — ' + (user.name || ''), context: 'Escalated from the sealed admin↔dispatcher channel.', note, threadId: th ? th.id : '' };
+    }
+    if (kind === 'cart' || kind === 'order' || kind === 'lead' || kind === 'job') {
+      const secs = dispatchQueueSections(user.role === 'dispatcher' ? user : { id: '' });
+      const pool = kind === 'cart' ? secs.carts : kind === 'order' ? secs.orders : kind === 'lead' ? secs.leads : secs.today;
+      const row = pool.find(r => r.ref === ref);
+      if (!row) return { error: 'that case is not on the live queue', code: 404 };
+      const why = kind === 'cart' ? 'Open cart waiting on its deposit' : kind === 'order' ? 'Order with money in that still needs a tech or a decision' : kind === 'lead' ? 'Lead waiting on a first move' : 'Job on today\'s board needing close-out';
+      return { kind, ref, title: row.title, context: why + ' · ' + (row.concept || '') + (row.zone ? ' · ' + row.zone : '') + (row.amount ? ' · $' + row.amount : ''), note, threadId: myThreadId };
+    }
+    return { error: 'unknown escalation kind', code: 400 };
+  }
+  if (p === '/api/dispatch/escalate' && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher', 'admin'], res)) return;
+    const b = await readBody(req);
+    const built = buildEscalation(user, b);
+    if (built.error) return send(res, built.code || 400, { error: built.error });
+    const e = { id: id('ESC'), fromId: user.id, fromName: user.name || '', fromKind: attributionOf(user).kind, kind: built.kind, ref: built.ref, title: built.title, context: built.context, note: built.note || '', threadId: built.threadId || '', woId: built.woId || '', status: 'open', createdAt: new Date().toISOString(), resolvedAt: '', resolvedBy: '' };
+    dispatchEscalationsOf().push(e);
+    notifyAdmins('escalation', '🚨 ' + (user.name || 'A dispatcher') + ' sent you a case: ' + e.title + (e.note ? ' — ' + e.note : ''), '');
+    audit(user, 'dispatch.escalate', e.id, e.kind + ' ' + e.ref + ' — ' + e.title);
+    save();
+    return send(res, 201, { ok: true, escalation: pubEscalation(e) });
+  }
+  if (p === '/api/dispatch/escalations' && req.method === 'GET') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const mine = dispatchEscalationsOf().filter(e => e.fromId === user.id);
+    return send(res, 200, { escalations: mine.slice(-30).reverse().map(pubEscalation) });
+  }
+  if (p === '/api/admin/dispatch-escalations' && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const all = dispatchEscalationsOf().slice().sort((a, b) => (a.status === b.status ? (a.createdAt < b.createdAt ? 1 : -1) : (a.status === 'open' ? -1 : 1)));
+    return send(res, 200, { escalations: all.slice(0, 100).map(pubEscalation) });
+  }
+  const escPatchMatch = p.match(/^\/api\/admin\/dispatch-escalations\/([\w-]+)$/);
+  if (escPatchMatch && req.method === 'PATCH') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const e = dispatchEscalationsOf().find(x => x.id === escPatchMatch[1]);
+    if (!e) return send(res, 404, { error: 'escalation not found' });
+    const b = await readBody(req);
+    if (b.status === 'resolved') { e.status = 'resolved'; e.resolvedAt = new Date().toISOString(); e.resolvedBy = user.id; }
+    else if (b.status === 'open') { e.status = 'open'; e.resolvedAt = ''; e.resolvedBy = ''; }
+    else return send(res, 400, { error: 'status must be resolved or open' });
+    audit(user, 'dispatch.escalation_status', e.id, e.status);
+    save();
+    return send(res, 200, { ok: true, escalation: pubEscalation(e) });
+  }
+  // =====================================================================
+  // v125 TRACKING — GABRIEL'S TWO LINKS (his design, 2026-12-07).
+  // (a) TECH LINK: a per-job deep link (appBase + '/#wjob=<id>') —
+  //     opening it signs the tech in through the normal door (existing
+  //     auth; the SPA stashes the job id and lands him on that job's
+  //     card after sign-in) with "On my way" front and center.
+  // (b) CUSTOMER LIVE-TRACKING PAGE: a per-job, view-only, tokenized
+  //     public link (no customer account). The token is a 72-bit
+  //     linkId minted on the job, revocable by admin (revoke deletes
+  //     it; the next mint is a fresh token), and registered in the
+  //     public-credential miss budget so guessing burns the caller's
+  //     budget. The page shows the tech's FIRST name + photo, his live
+  //     position on the same Leaflet map the app uses, and ETA/
+  //     distance — ONLY while the job is 'On my way' with a live
+  //     point. Before that it says he hasn't left; once Arrived/Done
+  //     it shows the ended state and NO position (the server deletes
+  //     liveLoc on any status change, and the payload only carries a
+  //     point in the enroute state). No location history, no other
+  //     jobs, no address, no customer or tech contact data.
+  // =====================================================================
+  function jobByTrackToken(token) { return db.jobs.find(j => j.trackToken && j.trackToken === token) || null; }
+  function ensureTrackToken(j) { if (!j.trackToken) { j.trackToken = linkId('TRK'); j.trackTokenAt = new Date().toISOString(); save(); } return j.trackToken; }
+  function trackStateOf(j) {
+    if (j.status === 'On my way' && j.liveLoc) return 'enroute';
+    if (j.status === 'Claimed' || j.status === 'Open') return 'waiting';
+    return 'ended';
+  }
+  async function trackPayload(j) {
+    const state = trackStateOf(j);
+    const w = j.assignedWorkerId ? db.users.find(u => u.id === j.assignedWorkerId) : null;
+    const out = { state, service: j.service || 'Your job', city: j.city || '', techFirstName: w ? String(w.name || '').trim().split(/\s+/)[0] : '', techPhoto: w ? workerPhotoOf(w) : '' };
+    if (state === 'enroute') {
+      if (!(Number.isFinite(j.destLat) && Number.isFinite(j.destLng))) await geocodeJobDestination(j).catch(() => {});
+      out.liveLoc = { lat: j.liveLoc.lat, lng: j.liveLoc.lng, at: j.liveLoc.at || '' };
+      if (Number.isFinite(j.destLat) && Number.isFinite(j.destLng)) {
+        out.dest = { lat: j.destLat, lng: j.destLng };
+        const miles = haversineMiles(j.liveLoc.lat, j.liveLoc.lng, j.destLat, j.destLng);
+        out.eta = { miles: Math.round(miles * 10) / 10, minutes: Math.max(1, Math.round(miles / 25 * 60)) };
+      }
+    }
+    return out;
+  }
+  function trackGoneHtml() {
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live tracking — General Handyman Solutions</title></head>'
+      + '<body style="margin:0;font-family:system-ui;background:#0a0a0c;color:#e8e8ea;padding:32px 20px;text-align:center">'
+      + '<h2 style="color:#e42535">This tracking link is no longer valid</h2>'
+      + '<p style="color:#9a9aa2">It may have been replaced by a newer link. Questions? Call or text the Team at (707) 862-3773.</p></body></html>';
+  }
+  function trackPageHtml(token) {
+    const tk = String(token).replace(/[^A-Za-z0-9-]/g, '');
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<title>Your handyman is on the way — General Handyman Solutions</title>'
+      + '<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">'
+      + '<style>body{margin:0;font-family:system-ui;background:#0a0a0c;color:#e8e8ea} .wrap{max-width:560px;margin:0 auto;padding:20px 16px 40px} .brand{color:#e42535;font-weight:800;letter-spacing:.04em;font-size:13px;text-transform:uppercase} h1{font-size:22px;margin:6px 0 2px} .mut{color:#9a9aa2} .card{background:#141416;border:1px solid #26262a;border-radius:14px;padding:16px;margin-top:16px} .tech{display:flex;gap:12px;align-items:center} .tech img{width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid #e42535} .avatar{width:56px;height:56px;border-radius:50%;background:#e42535;color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800} #trkMap{height:340px;border-radius:12px;margin-top:14px;display:none;background:#1a1a1e} .eta{font-size:19px;font-weight:800;margin-top:12px} .pulse{display:inline-block;width:9px;height:9px;border-radius:50%;background:#e42535;margin-right:7px;animation:pl 1.2s infinite} @keyframes pl{0%{opacity:1}50%{opacity:.25}100%{opacity:1}} .pinimg{width:40px;height:40px;border-radius:50%;border:2px solid #e42535;object-fit:cover}</style></head>'
+      + '<body><div class="wrap"><div class="brand">General Handyman Solutions</div><h1 id="trkTitle">Your handyman is on the way</h1><div class="mut" id="trkSub">Live tracking for your job</div>'
+      + '<div class="card"><div class="tech"><span id="trkPhoto"></span><div><div id="trkTech" style="font-weight:700;font-size:17px">Your technician</div><div class="mut" id="trkSvc"></div></div></div>'
+      + '<div class="eta" id="trkEta"></div><div id="trkStatus" style="margin-top:10px">Loading…</div><div id="trkMap"></div></div>'
+      + '<p class="mut" style="margin-top:18px;font-size:13px">This page updates on its own while your technician is traveling. Location sharing stops the moment he arrives. Questions? Call or text (707) 862-3773.</p></div>'
+      + '<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>'
+      + '<script>var TK="' + tk + '", map=null, techMark=null, destMark=null, timer=null;'
+      + 'function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;")}'
+      + 'function stop(){ if(timer){ clearInterval(timer); timer=null; } }'
+      + 'function draw(d){'
+      + ' document.getElementById("trkSvc").textContent = (d.service||"") + (d.city ? " · " + d.city : "");'
+      + ' if (d.techFirstName) document.getElementById("trkTech").textContent = d.techFirstName + " is your technician";'
+      + ' var ph = document.getElementById("trkPhoto"); if (d.techPhoto && !ph.dataset.done) { ph.innerHTML = "<img src=\'" + "\'" + "\' alt=\'\'>"; ph.querySelector("img").src = d.techPhoto; ph.dataset.done = "1"; } else if (!d.techPhoto && !ph.dataset.done) { ph.innerHTML = "<span class=\'avatar\'>" + esc((d.techFirstName||"G").charAt(0)) + "</span>"; ph.dataset.done = "1"; }'
+      + ' var st = document.getElementById("trkStatus"), eta = document.getElementById("trkEta"), mp = document.getElementById("trkMap");'
+      + ' if (d.state === "enroute" && d.liveLoc) {'
+      + '   document.getElementById("trkTitle").textContent = "Your handyman is on the way";'
+      + '   st.innerHTML = "<span class=\'pulse\'></span>Live — " + esc(d.techFirstName || "your technician") + " is traveling to you now.";'
+      + '   eta.textContent = d.eta ? ("About " + d.eta.minutes + " min away · " + d.eta.miles + " mi") : "";'
+      + '   mp.style.display = "block";'
+      + '   if (window.L) { if (!map) { map = L.map("trkMap"); L.tileLayer("https://tile.openstreetmap.de/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map); } '
+      + '     var ll = [d.liveLoc.lat, d.liveLoc.lng];'
+      + '     var icon = null; try { if (d.techPhoto) icon = L.icon({ iconUrl: d.techPhoto, iconSize: [40, 40], iconAnchor: [20, 20], className: "pinimg" }); } catch (e) {}'
+      + '     if (!techMark) { techMark = L.marker(ll, icon ? { icon: icon } : {}).addTo(map); } else { techMark.setLatLng(ll); }'
+      + '     var pts = [ll]; if (d.dest) { if (!destMark) destMark = L.marker([d.dest.lat, d.dest.lng]).addTo(map); else destMark.setLatLng([d.dest.lat, d.dest.lng]); pts.push([d.dest.lat, d.dest.lng]); }'
+      + '     map.fitBounds(pts, { padding: [36, 36] }); setTimeout(function(){ try { map.invalidateSize(); } catch (e) {} }, 60); }'
+      + ' } else if (d.state === "waiting") {'
+      + '   st.textContent = "Your technician hasn\'t left yet — this page updates on its own the moment he\'s on his way."; eta.textContent = "";'
+      + ' } else {'
+      + '   document.getElementById("trkTitle").textContent = "Your technician has arrived";'
+      + '   st.textContent = "The trip has ended, so live location sharing is off. Thanks for choosing General Handyman Solutions!"; eta.textContent = ""; mp.style.display = "none"; stop(); }'
+      + '}'
+      + 'function poll(){ fetch("/api/track/" + TK).then(function(r){ if (!r.ok) throw new Error("gone"); return r.json(); }).then(draw).catch(function(){ document.getElementById("trkStatus").textContent = "This tracking link is no longer valid."; stop(); }); }'
+      + 'poll(); timer = setInterval(poll, 8000);'
+      + '</script></body></html>';
+  }
+  const trackApiMatch = p.match(/^\/api\/track\/([\w-]+)$/);
+  if (trackApiMatch && req.method === 'GET') {
+    const j = jobByTrackToken(trackApiMatch[1]);
+    if (!j) return send(res, 404, { error: 'this tracking link is no longer valid' });
+    return send(res, 200, await trackPayload(j));
+  }
+  const trackPageMatch = p.match(/^\/track\/([\w-]+)$/);
+  if (trackPageMatch && req.method === 'GET') {
+    const j = jobByTrackToken(trackPageMatch[1]);
+    if (!j) return send(res, 404, trackGoneHtml());
+    return send(res, 200, trackPageHtml(trackPageMatch[1]));
+  }
+  function dispatcherMaySeeJob(user, jobId) {
+    const wo = workOrdersOf().find(w => w.linkedJobId === jobId);
+    return !!wo && (!wo.dispatcherId || wo.dispatcherId === user.id);
+  }
+  const adminLinkMatch = p.match(/^\/api\/admin\/jobs\/([\w-]+)\/(tech-link|track-link|revoke-track-link)$/);
+  if (adminLinkMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const j = db.jobs.find(x => x.id === adminLinkMatch[1]);
+    if (!j) return send(res, 404, { error: 'job not found' });
+    if (adminLinkMatch[2] === 'tech-link') return send(res, 200, { url: appBase() + '/#wjob=' + j.id });
+    if (adminLinkMatch[2] === 'revoke-track-link') { delete j.trackToken; delete j.trackTokenAt; audit(user, 'job.track_revoke', j.id, 'customer tracking link revoked'); save(); return send(res, 200, { ok: true }); }
+    const token = ensureTrackToken(j);
+    audit(user, 'job.track_link', j.id, 'customer tracking link minted');
+    return send(res, 200, { url: appBase() + '/track/' + token, token });
+  }
+  if ((p === '/api/dispatch/tech-link' || p === '/api/dispatch/track-link') && req.method === 'POST') {
+    if (!requireRole(user, ['dispatcher'], res)) return;
+    const b = await readBody(req);
+    const j = db.jobs.find(x => x.id === String(b.jobId || ''));
+    if (!j) return send(res, 404, { error: 'job not found' });
+    if (!dispatcherMaySeeJob(user, j.id)) return send(res, 403, { error: 'that job is not on one of your work orders' });
+    if (p === '/api/dispatch/tech-link') return send(res, 200, { url: appBase() + '/#wjob=' + j.id });
+    const token = ensureTrackToken(j);
+    audit(user, 'job.track_link', j.id, 'dispatcher minted the customer tracking link');
+    return send(res, 200, { url: appBase() + '/track/' + token, token });
   }
 
   // ---------- Area captains (v40) ----------
@@ -11479,6 +12775,19 @@ async function handleRequest(req, res) {
       audit(user, 'admin.settings', 'googleReviewUrl', v ? 'google review link set' : 'google review link cleared — built-in default applies');
       save();
       return send(res, 200, { ok: true, googleReviewUrl: v });
+    }
+    // v125 (Part 1): the dispatcher commission % — Gabriel's number,
+    // stored in db.settings like every other admin setting. Default 5
+    // (Digipot's ask) until Gabriel sets his own; accrual itself is a
+    // later part — Part 1 only stores and serves the setting.
+    if (b.dispatcherCommissionPct !== undefined) {
+      const v = Number(b.dispatcherCommissionPct);
+      if (!isFinite(v) || v < 0 || v > 100) return send(res, 400, { error: 'commission % must be a number between 0 and 100' });
+      db.settings = db.settings || {};
+      db.settings.dispatcherCommissionPct = v;
+      audit(user, 'admin.settings', 'dispatcherCommissionPct', 'dispatcher commission set to ' + v + '%');
+      save();
+      return send(res, 200, { ok: true, dispatcherCommissionPct: v });
     }
     return send(res, 400, { error: 'nothing to save' });
   }

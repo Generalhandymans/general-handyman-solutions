@@ -38,7 +38,7 @@ const scriptBlocks = [appJsSrc, ...[...shellSrc.matchAll(/<script>([\s\S]*?)<\/s
 let allParse = true;
 for (const b of scriptBlocks) { try { new vm.Script(b); } catch (e) { allParse = false; console.log('script parse error:', e.message); } }
 t('static: all index.html script blocks parse', allParse && scriptBlocks.length >= 2);
-t('static: SW cache is ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+t('static: SW cache is ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
 t('static v92: Bing Webmaster Tools verification meta (msvalidate.01) present in index.html head — repo-carried, no DNS change, survives deploys', htmlSrc.includes('<meta name="msvalidate.01" content="CA95D6E2EB6DDA53B4F4B72A8D883928" />'));
 t('static v93: BingSiteAuth.xml lives in app/public carrying the exact verification key (XML file method; the v92 meta tag stays as belt-and-suspenders)',
   fs.existsSync(path.join(APP_DIR, 'public', 'BingSiteAuth.xml')) &&
@@ -340,8 +340,9 @@ const custJob1d = (custJobs1d.j.jobs || []).find(x => x.id === J1);
 t('Arrived wipes liveLoc from customer payload (deleted, not archived)', !!custJob1d && !('liveLoc' in custJob1d));
 const backJump = await req('PATCH', '/api/jobs/' + J1, { token: W1, body: { status: 'On my way' } });
 t('worker cannot go Arrived -> On my way: 409', backJump.status === 409);
+await req('PATCH', '/api/jobs/' + J1, { token: W1, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 const done1 = await req('PATCH', '/api/jobs/' + J1, { token: W1, body: { photosDone: true } });
-t('photosDone completes the job', done1.status === 200 && done1.j.job.status === 'Done — photos sent');
+t('photosDone completes the job (v125 photo gate: this pin used to complete with NO photos — the fixture now uploads BEFORE+AFTER first, because Done is refused without them)', done1.status === 200 && done1.j.job.status === 'Done — photos sent');
 
 // geocode failure path: flow proceeds, no dest coords
 const jobF = await mkJob('(707) 555-0101', '1 FAILGEO Lane, Fairfield, CA');
@@ -1430,6 +1431,7 @@ async function doneJobWithPaidInvoice(city, service, menuOrder, payOffer, price)
   const cj = await req('POST', '/api/requests/' + rid + '/create-job', { token: A, body: { payOffer, customerPrice: price } });
   const jid = cj.j.job.id;
   await req('POST', '/api/jobs/' + jid + '/claim', { token: TECH });
+  await req('PATCH', '/api/jobs/' + jid, { token: TECH, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
   const dn = await req('PATCH', '/api/jobs/' + jid, { token: TECH, body: { photosDone: true } });
   const inv = await req('POST', '/api/admin/invoices', { token: A, body: { customerName: 'Cust One', customerEmail: 'c1@t.local', jobId: jid, items: [{ description: service + ' — labor', qty: 1, unitPrice: price }] } });
   await req('POST', '/api/admin/invoices/' + inv.j.invoice.id + '/mark-paid', { token: A, body: { method: 'cash' } });
@@ -1558,6 +1560,7 @@ t('v41 alerts: the direct offer does NOT leak to other workers', !(await notifTe
 // Money view: w2 finishes his silent job from the E2 section (pay $110 was
 // w1's; use a fresh one) — totals come from the existing payout stamps.
 const mj = await req('POST', '/api/jobs', { token: A, body: { service: 'Money view job', city: 'Fairfield', payOffer: 120, assignedWorkerId: w2Id, silent: true } });
+await req('PATCH', '/api/jobs/' + mj.j.job.id, { token: W2, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req('PATCH', '/api/jobs/' + mj.j.job.id, { token: W2, body: { photosDone: true } });
 const money = await req('GET', '/api/worker/money', { token: W2 });
 const moneyEntry = (money.j.entries || []).find(e => e.jobId === mj.j.job.id);
@@ -2142,6 +2145,7 @@ t('v25 C1: a second rating is refused (409)', rateDup.status === 409);
 const jobR2 = await mkJob('(707) 555-0101');
 const JR2 = jobR2.j.job.id;
 await req('POST', '/api/jobs/' + JR2 + '/claim', { token: W1 });
+await req('PATCH', '/api/jobs/' + JR2, { token: W1, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req('PATCH', '/api/jobs/' + JR2, { token: W1, body: { photosDone: true } });
 const jr2Cash81 = await markJobPaidCash81(JR2, 200);
 t('v81 fixture: JR2 is a PAID job on the cash trail', jr2Cash81.status === 200 && jr2Cash81.j.invoice.status === 'paid');
@@ -2253,6 +2257,7 @@ await req2('POST', '/api/requests/' + jobReq.j.request.id + '/hold/close', { tok
 const delJob1 = await req2('POST', '/api/me/delete-account', { token: mJob.token, body: { confirmEmail: 'mjob@t.local' } });
 t('v26 delete: an unfinished job blocks the customer (409)', delJob1.status === 409);
 await req2('POST', '/api/jobs/' + jobIdE + '/claim', { token: WA });
+await req2('PATCH', '/api/jobs/' + jobIdE, { token: WA, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 const finE = await req2('PATCH', '/api/jobs/' + jobIdE, { token: WA, body: { photosDone: true } });
 t('v26 delete setup: the worker finishes the job', finE.status === 200 && finE.j.job.status === 'Done — photos sent');
 const delJob2 = await req2('POST', '/api/me/delete-account', { token: mJob.token, body: { confirmEmail: 'mjob@t.local' } });
@@ -2271,6 +2276,7 @@ const asgJob = await req2('POST', '/api/jobs', { token: A2, body: { service: 'Ga
 t('v26 delete setup: the worker has an assigned job', asgJob.status === 201 && asgJob.j.job.assignedWorkerId === wDId);
 const delW1 = await req2('POST', '/api/me/delete-account', { token: WD, body: { confirmEmail: 'wd@t.local' } });
 t('v26 delete: a worker with an unfinished assigned job is blocked (409)', delW1.status === 409 && /reassign/.test(delW1.j.error || ''));
+await req2('PATCH', '/api/jobs/' + asgJob.j.job.id, { token: WD, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 const finW = await req2('PATCH', '/api/jobs/' + asgJob.j.job.id, { token: WD, body: { photosDone: true } });
 t('v26 delete setup: the worker finishes his job', finW.status === 200 && finW.j.job.status === 'Done — photos sent');
 const delW2 = await req2('POST', '/api/me/delete-account', { token: WD, body: { confirmEmail: 'wd@t.local' } });
@@ -2307,6 +2313,7 @@ const cs1 = await req2('GET', '/api/worker/connect/status', { token: W3.token })
 t('connect: ready once Stripe says payouts_enabled', cs1.status === 200 && cs1.j.ready === true);
 const trBefore = stripeState.connectTransfers.length;
 const J3 = await assignedJob2(W3.id);
+await req2('PATCH', '/api/jobs/' + J3, { token: W3.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req2('PATCH', '/api/jobs/' + J3, { token: W3.token, body: { photosDone: true } });
 let j3 = null; for (let i = 0; i < 14; i++) { j3 = await adminJob2(J3); if (j3 && j3.payoutStatus === 'paid') break; await sleep(200); }
 t('connect: payout auto-sent when job is Done', !!j3 && j3.payoutStatus === 'paid' && /^tr_mock/.test(j3.payoutTransferId || '') && stripeState.connectTransfers.length === trBefore + 1);
@@ -2314,6 +2321,7 @@ const again3 = await req2('POST', '/api/admin/jobs/' + J3 + '/pay-worker', { tok
 t('connect: pay-worker override never double-pays', again3.status === 200 && stripeState.connectTransfers.length === trBefore + 1);
 const W4 = await mkConnectWorker2('w4@t.local', '(707) 555-0204', 'workpass4');
 const J4 = await assignedJob2(W4.id);
+await req2('PATCH', '/api/jobs/' + J4, { token: W4.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req2('PATCH', '/api/jobs/' + J4, { token: W4.token, body: { photosDone: true } });
 const j4a = await adminJob2(J4);
 t('connect: payout waits while worker has no Stripe setup', !!j4a && j4a.payoutStatus === 'awaiting_worker_setup');
@@ -2326,6 +2334,7 @@ await req2('POST', '/api/worker/connect/start', { token: W5.token, body: {} });
 const cs5 = await req2('GET', '/api/worker/connect/status', { token: W5.token });
 t('connect: poor-funds worker is set up fine', cs5.status === 200 && cs5.j.ready === true);
 const J5 = await assignedJob2(W5.id);
+await req2('PATCH', '/api/jobs/' + J5, { token: W5.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req2('PATCH', '/api/jobs/' + J5, { token: W5.token, body: { photosDone: true } });
 let j5 = null; for (let i = 0; i < 14; i++) { j5 = await adminJob2(J5); if (j5 && j5.payoutStatus === 'pending_funds') break; await sleep(200); }
 t('connect: insufficient platform funds -> pending_funds (nothing lost)', !!j5 && j5.payoutStatus === 'pending_funds');
@@ -2382,6 +2391,7 @@ const gateJob2 = await req2('POST', '/api/jobs', { token: A2, body: { service: '
 const gateClaimW7 = await req2('POST', '/api/jobs/' + gateJob2.j.job.id + '/claim', { token: W7.token, body: {} });
 t('v80.8 (a2): no override needed — a second worker without Connect claims freely', gateClaimW7.status === 200 && gateClaimW7.j.job.status === 'Claimed');
 const trBeforeHold = stripeState.connectTransfers.length;
+await req2('PATCH', '/api/jobs/' + gateJob2.j.job.id, { token: W7.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req2('PATCH', '/api/jobs/' + gateJob2.j.job.id, { token: W7.token, body: { photosDone: true } });
 const j7done = await adminJob2(gateJob2.j.job.id);
 t('v80.8 (b): completion holds the pay — job settles to Done, awaiting_worker_setup, NO transfer attempted', !!j7done && j7done.status === 'Done — photos sent' && j7done.payoutStatus === 'awaiting_worker_setup' && !j7done.payoutTransferId && stripeState.connectTransfers.length === trBeforeHold);
@@ -2397,6 +2407,7 @@ const gateJob3 = await req2('POST', '/api/jobs', { token: A2, body: { service: '
 const gateClaimW8 = await req2('POST', '/api/jobs/' + gateJob3.j.job.id + '/claim', { token: W8R.token, body: {} });
 t('v80.8 (c): the connected worker claims the paid job', gateClaimW8.status === 200 && gateClaimW8.j.job.status === 'Claimed');
 const trBeforePaid = stripeState.connectTransfers.length;
+await req2('PATCH', '/api/jobs/' + gateJob3.j.job.id, { token: W8R.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req2('PATCH', '/api/jobs/' + gateJob3.j.job.id, { token: W8R.token, body: { photosDone: true } });
 let j8 = null; for (let i = 0; i < 14; i++) { j8 = await adminJob2(gateJob3.j.job.id); if (j8 && j8.payoutStatus === 'paid') break; await sleep(200); }
 t('v80.8 (c): the connected worker payout auto-releases on Done (transfer created)', !!j8 && j8.payoutStatus === 'paid' && /^tr_mock/.test(j8.payoutTransferId || '') && stripeState.connectTransfers.length === trBeforePaid + 1);
@@ -2601,6 +2612,7 @@ t('v75 availability: an old payload (no availability object) defaults cleanly', 
   const o3id = o3rq.j.request.id;
   const cj3 = await req2('POST', '/api/requests/' + o3id + '/create-job', { token: A2, body: { payOffer: 60 } });
   await req2('POST', '/api/jobs/' + cj3.j.job.id + '/claim', { token: W3.token, body: {} });
+  await req2('PATCH', '/api/jobs/' + cj3.j.job.id, { token: W3.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
   await req2('PATCH', '/api/jobs/' + cj3.j.job.id, { token: W3.token, body: { photosDone: true } });
   let jg = await adminJob2(cj3.j.job.id);
   t('v44 payout gate: Done job on an UNPAID order waits as awaiting_payment', !!jg && jg.payoutStatus === 'awaiting_payment');
@@ -4634,7 +4646,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
     return fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: raw });
   };
   // --- statics ---
-  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v124)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v125)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v125'"));
   t('static v80.1 server: hosted endpoints + both session kinds + the shared hosted settle exist', serverSrc.includes("p === '/api/cart/checkout-hosted'") && serverSrc.includes("p === '/api/cart/checkout-hosted-confirm'") && serverSrc.includes("kind === 'cart-checkout-hosted'") && serverSrc.includes("kind === 'cart-checkout-join'") && serverSrc.includes('function settleHostedCartSession('));
   t('static v80.1 SPA: the failure box carries the hosted door + the stage ref (CFG/JS/INIT) and the config fetch has a hard timeout', htmlSrc.includes("api('/api/cart/checkout-hosted'") && htmlSrc.includes('Pagar en la página segura de Stripe') && htmlSrc.includes('cartStripeFailStage') && htmlSrc.includes('ref: ') && htmlSrc.includes('function cartConfigFetch(') && htmlSrc.includes('config timeout'));
   // --- hosted PAY: session for the deposit, NO order before verify, settle via hosted-confirm, exactly once ---
@@ -5974,6 +5986,7 @@ const area812 = await req3('POST', '/api/admin/captains/areas', { token: A3, bod
 const assign812 = await req3('POST', '/api/admin/captains/assign', { token: A3, body: { areaId: area812.j.area.id, workerId: wSeller.id } });
 const job812 = await req3('POST', '/api/jobs', { token: A3, body: { service: 'Water heater install', city: 'FAILGEO', description: 'wh swap', when: 'Tomorrow 9am', payOffer: 100, customerPrice: 200, customerName: 'Cap Cust', customerPhone: '(707) 555-0199', address: '' } });
 const claim812 = await req3('POST', '/api/jobs/' + job812.j.job.id + '/claim', { token: wFar.token });
+await req3('PATCH', '/api/jobs/' + job812.j.job.id, { token: wFar.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 const done812 = await req3('PATCH', '/api/jobs/' + job812.j.job.id, { token: wFar.token, body: { photosDone: true } });
 const inv812 = await req3('POST', '/api/admin/invoices', { token: A3, body: { customerName: 'Cap Cust', customerEmail: 'capcust@t.local', jobId: job812.j.job.id, items: [{ description: 'Water heater install — labor', qty: 1, unitPrice: 200 }] } });
 await req3('POST', '/api/admin/invoices/' + inv812.j.invoice.id + '/mark-paid', { token: A3, body: { method: 'cash' } });
@@ -6011,6 +6024,7 @@ t('v80.13 sold job: the seller sees the guaranteed take in his own pay breakdown
 // Complete it with NO Connect on file: the $85 must wait — and Dinero
 // must already count it at exactly $85 (the same math as the payout).
 const M813a = await req3('GET', '/api/admin/money', { token: A3 });
+await req3('PATCH', '/api/jobs/' + cj811.j.job.id, { token: wSeller.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 const doneSold813 = await req3('PATCH', '/api/jobs/' + cj811.j.job.id, { token: wSeller.token, body: { photosDone: true } });
 const admJobs813b = await req3('GET', '/api/jobs', { token: A3 });
 const doneJob813 = (admJobs813b.j.jobs || []).find(x => x.id === cj811.j.job.id);
@@ -6055,6 +6069,7 @@ t('v80.13 member sale: the member final total is $140 and the seller take is 68%
 // and the job that lands on him carries pay $194 + $10 = $204.
 const est300 = await req3('POST', '/api/worker/estimates', { token: wSeller.token, body: { customerName: 'Est Eve', customerEmail: 'esteve@t.local', description: 'Build a custom pantry shelf wall', hours: 4, city: 'Fairfield' } });
 const estCj813 = await req3('POST', '/api/requests/' + (est300.j.requestId || 'none') + '/create-job', { token: A3, body: { payOffer: 200 } });
+if (estCj813.j.job) await req3('PATCH', '/api/jobs/' + estCj813.j.job.id, { token: wSeller.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate fixture (guarded: the completion below is conditional)
 const estDone813 = estCj813.j && estCj813.j.job ? await req3('PATCH', '/api/jobs/' + estCj813.j.job.id, { token: wSeller.token, body: { photosDone: true } }) : { status: 0 };
 const money813b = await req3('GET', '/api/worker/money', { token: wSeller.token });
 const estEnt813 = (money813b.j.entries || []).find(e => estCj813.j && estCj813.j.job && e.jobId === estCj813.j.job.id);
@@ -6063,6 +6078,7 @@ t('v80.13 estimate sale: a $300 tech estimate lands on its seller at 68% (pay $1
 // a board TV job at the standard $100 offer pays exactly that.
 const boardTv813 = await req3('POST', '/api/jobs', { token: A3, body: { service: 'TV Mounting', city: 'Fairfield', description: 'board tv', when: 'Friday 9am', payOffer: 100, customerPrice: 125, customerName: 'Board Cust', customerPhone: '(707) 555-0177', address: '742 Evergreen Terrace, Fairfield, CA' } });
 const claimTv813 = await req3('POST', '/api/jobs/' + boardTv813.j.job.id + '/claim', { token: wFar.token });
+await req3('PATCH', '/api/jobs/' + boardTv813.j.job.id, { token: wFar.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req3('PATCH', '/api/jobs/' + boardTv813.j.job.id, { token: wFar.token, body: { photosDone: true } });
 const farMoney813 = await req3('GET', '/api/worker/money', { token: wFar.token });
 const boardEnt813 = (farMoney813.j.entries || []).find(e => e.jobId === boardTv813.j.job.id);
@@ -7633,6 +7649,7 @@ const cv81a = await custJob81(J81);
 t('v81 timeline: claim appends [assigned] on the customer view — and the view carries NO pay data', JSON.stringify(tlTypes81(cv81a)) === '["created","assigned"]' && !!cv81a && !('payOffer' in cv81a) && !('customerPrice' in cv81a));
 await req8('PATCH', '/api/jobs/' + J81, { token: W81, body: { status: 'On my way' } });
 await req8('PATCH', '/api/jobs/' + J81, { token: W81, body: { status: 'Arrived' } });
+await req8('PATCH', '/api/jobs/' + J81, { token: W81, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req8('PATCH', '/api/jobs/' + J81, { token: W81, body: { photosDone: true } });
 const cv81b = await custJob81(J81);
 t('v81 timeline: the steps append IN ORDER (created -> assigned -> enroute -> arrived -> done) with timestamps', JSON.stringify(tlTypes81(cv81b)) === '["created","assigned","enroute","arrived","done"]' && cv81b.timeline.every(e => !!e.at) && cv81b.reviewable === false);
@@ -7666,6 +7683,7 @@ const rq81 = await req8('POST', '/api/requests', { token: C81, body: { service: 
 const cj81 = await req8('POST', '/api/requests/' + rq81.j.request.id + '/create-job', { token: A81, body: { payOffer: 90 } });
 const J81b = cj81.j.job.id;
 await req8('POST', '/api/jobs/' + J81b + '/claim', { token: W81 });
+await req8('PATCH', '/api/jobs/' + J81b, { token: W81, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req8('PATCH', '/api/jobs/' + J81b, { token: W81, body: { photosDone: true } });
 const rateReqUnpaid81 = await req8('POST', '/api/jobs/' + J81b + '/rating', { token: C81, body: { stars: 4 } });
 t('v81 reviews: a request-born DONE job with no money landed also refuses (402)', rateReqUnpaid81.status === 402 && cj81.status === 201);
@@ -7679,6 +7697,7 @@ t('v81 reviews: paying the request (invoice trail) opens the gate — and the ti
 const mkJ81c = await req8('POST', '/api/jobs', { token: A81, body: { service: 'Drain unclog', city: 'Fairfield', description: 'clog', when: 'Today', payOffer: 80, customerPrice: 175, customerName: 'Marisol Vega', customerPhone: '(707) 555-0181', address: '1 Main St, Fairfield, CA' } });
 const J81c = mkJ81c.j.job.id;
 await req8('POST', '/api/jobs/' + J81c + '/claim', { token: W81 });
+await req8('PATCH', '/api/jobs/' + J81c, { token: W81, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
 await req8('PATCH', '/api/jobs/' + J81c, { token: W81, body: { photosDone: true } });
 const rateNever81 = await req8('POST', '/api/jobs/' + J81c + '/rating', { token: C81, body: { stars: 5 } });
 t('v81 reviews: no review without a real paid job behind it — a never-paid job refuses (402)', rateNever81.status === 402);
@@ -8401,6 +8420,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   await req2('POST', '/api/orders/pay-confirm', { token: c8.j.token, body: { requestId: rid8, paymentIntentId: py8.j.paymentIntentId } });
   const cj8 = await req2('POST', '/api/requests/' + rid8 + '/create-job', { token: AW8, body: { payOffer: 100 } });
   await req2('POST', '/api/jobs/' + cj8.j.job.id + '/claim', { token: W8R.token, body: {} });
+  await req2('PATCH', '/api/jobs/' + cj8.j.job.id, { token: W8R.token, body: { beforePhoto: 'data:image/jpeg;base64,BEFOREJOB125', afterPhoto: 'data:image/jpeg;base64,AFTERJOB125' } }); // v125 photo gate: fixtures upload BEFORE+AFTER first — Done is refused without them
   await req2('PATCH', '/api/jobs/' + cj8.j.job.id, { token: W8R.token, body: { photosDone: true } });
   let j8 = null; for (let i = 0; i < 14; i++) { j8 = await adminJob2(cj8.j.job.id); if (j8 && j8.payoutStatus === 'paid') break; await sleep(200); }
   t('v101 w8 setup: the worker payout went out on the paid, done job', !!j8 && j8.payoutStatus === 'paid' && !!j8.payoutTransferId);
@@ -8511,7 +8531,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   // Statics for the rest of the batch
   t('v101 w10 statics: BAJA-1 sweeps after role check; BAJA-3 uniform scrypt; BAJA-6 tombstone; BAJA-20 footer escaped; BAJA-22 array caps; BAJA-24 atomic writes', serverSrc.indexOf("requireRole(user, ['admin', 'worker', 'customer'], res)) return; // v101 (BAJA-1)") > -1 && serverSrc.includes('ghs-malformed-stored') && serverSrc.includes('db.adminEverExisted = true') && serverSrc.includes('escMail(footer ||') && (serverSrc.match(/slice\(0, 100\)/g) || []).length >= 2 && serverSrc.includes("DATA_FILE + '.tmp'"));
-  t('v101 w10 statics: BAJA-21 message throttle + thread caps on both message routes; BAJA-9 hold pointer first-writer-wins', (serverSrc.match(/rateLimitHit\('msg:' \+ user\.id, 120, 600000\)/g) || []).length === 2 && (serverSrc.match(/messages\.length >= 500/g) || []).length === 2 && serverSrc.includes('if (!r.lastHoldSessionId) r.lastHoldSessionId = s.id;'));
+  t('v101 w10 statics: BAJA-21 message throttle + thread caps on the message routes (v125: the dispatch channel is the third, same brake, same cap); BAJA-9 hold pointer first-writer-wins', (serverSrc.match(/rateLimitHit\('msg:' \+ user\.id, 120, 600000\)/g) || []).length === 3 && (serverSrc.match(/messages\.length >= 500/g) || []).length === 3 && serverSrc.includes('if (!r.lastHoldSessionId) r.lastHoldSessionId = s.id;'));
 }
 
 // ---------------- v102: CONTACT ASSISTANT ----------------
@@ -8590,7 +8610,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v102 statics: the chat widget ships in the shell (fab + panel) and the client posts to the assistant endpoints', shellSrc.includes('id="assistantPanel"') && shellSrc.includes('id="assistantFab"') && appJsSrc.includes('/api/assistant/message') && appJsSrc.includes('/api/assistant/photo') && appJsSrc.includes('ghsMenuLang'));
   t('v102 statics: the assistant panel is dark brand (never white) with the brand red', appCssSrc.includes('#assistantPanel') && appCssSrc.includes('background:#101013') && appCssSrc.includes('#e42535'));
   t('v102 statics: server assistant prices ONLY from SERVER_MENU via serverMenuTotals + depositSplit (no hardcode)', serverSrc.includes('function assistantQuoteFor') && serverSrc.includes('serverMenuTotals(serviceId') && serverSrc.includes('depositSplit(Math.round(due * 100))'));
-  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v124)', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v125)', swSrc.includes("const CACHE = 'ghs-app-v125'"));
 }
 
 // ---------------- v122: LIGHTS PHOTO-FIRST (Gabriel, 2026-11-27) ----------------
@@ -8621,7 +8641,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   t('v122 statics: server carries the photo-first lights rule and reads the starting prices from SERVER_MENU', serverSrc.includes('lights_photo_quote') && serverSrc.includes('function assistantLightsReply') && serverSrc.includes("SERVER_MENU['holiday-lights']") && serverSrc.includes("SERVER_MENU['holiday-lights-two-story']"));
   t('v122 statics: menu metas state the standard-roofline condition EN+ES (no more flat Book early on lights)', appJsSrc.includes('Standard roofline — steep roofs priced by photo') && appJsSrc.includes('Techo estándar — inclinados se cotizan con foto') && !appJsSrc.includes('Book early') && !appJsSrc.includes('Reserva temprano'));
-  t('v122 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v122 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
 }
 
 // ---------------- v105: JUNK PACKAGE (5 new services + /junk-removal + bot routes + IndexNow) ----------------
@@ -8790,7 +8810,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const sitemapWww107 = await fetch(BASE + '/sitemap-www.xml');
   t('v107 robots: /sitemap-www.xml route still serves 200 (door kept, just not advertised in robots.txt)',
     sitemapWww107.status === 200);
-  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v124)', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v125)', swSrc.includes("const CACHE = 'ghs-app-v125'"));
 }
 
 // ---------------- v108: CART RESCUE PANEL ----------------
@@ -8884,7 +8904,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   // --- statics ---
   t('v108 statics: server rescue rows + listing endpoint + manual remind route wired to the existing cart_reminder mechanism', serverSrc.includes('function cartRescueRows()') && serverSrc.includes("p === '/api/admin/cart-rescue'") && serverSrc.includes('cartRemindMatch') && (serverSrc.match(/sendAutomation\('cart_reminder', \{ cart: publicCart\(c\) \}\)/g) || []).length >= 2);
   t('v108 statics: admin rescue section + loader + remind action wired in the client (EN+ES labels)', htmlSrc.includes('id="adminCartRescue"') && appJsSrc.includes('function loadAdminCartRescue(') && appJsSrc.includes('function cartRescueRemind(') && appJsSrc.includes('Cart rescue') && appJsSrc.includes('Rescate de carritos') && appJsSrc.includes('loadAdminCartRescue();'));
-  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v124)', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v125)', swSrc.includes("const CACHE = 'ghs-app-v125'"));
   try { child9.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9084,7 +9104,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
     serverSrc.includes('function cartReminderText(') && serverSrc.includes('textReminder: cartReminderText(c)') && serverSrc.includes('cartRemindTextMatch') && serverSrc.includes("audit(user, 'cart.reminder_text'"));
   t('v110 statics: client Copy-text action + cache + EN/ES labels wired in the rescue panel',
     appJsSrc.includes('function cartRescueText(') && appJsSrc.includes('cartRescueRowsCache') && appJsSrc.includes('Copy text') && appJsSrc.includes('Copiar texto') && appJsSrc.includes('remind-text'));
-  t('v110 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v110 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
   try { child10.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9110,7 +9130,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v111 doors: served pages carry the CONFIGURED review link + the photo-estimate deep link (placeholders fully substituted, EN+ES) + the since-2020 footer line', door111.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111.includes('/#estimate') && !door111.includes('%%REVIEW%%') && !door111.includes('%%ESTIMATE%%') && door111.includes('Free photo estimate') && door111.includes('Estimado gratis por foto') && door111.includes('Operating since 2020') && door111b.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111b.includes('/#estimate'));
   t('v111 statics: the shell head no longer loads Stripe.js or Leaflet synchronously, and the lazy injectors own them (Stripe at the payment step, Leaflet JS+CSS at the first map)', !shellSrc.includes('js.stripe.com') && !shellSrc.includes('leaflet') && appJsSrc.includes("if (pk && typeof Stripe === 'undefined') await loadStripeJs();") && appJsSrc.includes('leaflet@1.9.4/dist/leaflet.css') && appJsSrc.includes('ensureLeaflet().then(function (ok)'));
   t('v111 statics: the #estimate deep link is wired (hash consumer -> goFreeEstimate) and the homepage footer explore block links all 20 doors + the reviews link + since-2020', appJsSrc.includes('function checkEstimateHash(') && appJsSrc.includes("location.hash || '') !== '#estimate'") && appJsSrc.includes('checkEstimateHash();') && ['/homecare', '/plus', '/plus2', '/yard', '/junk-removal', '/tree', '/handyman-fairfield', '/handyman-suisun-city', '/handyman-vacaville', '/handyman-vallejo', '/handyman-benicia', '/handyman-napa', '/handyman-concord', '/handyman-antioch', '/carpentry-fairfield', '/electrical-fairfield', '/plumbing-fairfield', '/yard-work-fairfield', '/mobile-mechanic-fairfield'].every(u => appJsSrc.includes('href="' + u + '"') || appJsSrc.includes("'" + u + "'")) && appJsSrc.includes('GOOGLE_REVIEW_URL') && appJsSrc.includes("footSince: 'Operating since 2020'") && appJsSrc.includes("footSince: 'Operando desde 2020'"));
-  t('v111 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v111 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
 }
 
 // ---------------- v112: INSTALL PAGE — iOS GUIDED SHEET ----------------
@@ -9125,7 +9145,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v112 statics: the dead scroll-to-bottom fallback is GONE; a promptless tap opens the sheet on iOS and scroll+flashes the visitor own card elsewhere', !instFn112.includes('document.body.scrollHeight') && instFn112.includes('sheet.style.display="block"') && instFn112.includes('getElementById("myCard")') && instFn112.includes('classList.add("flash")'));
   t('v112 statics: non-Safari iOS browsers are detected (CriOS/FxiOS/Edge/in-app) so the sheet can demand Safari first', instFn112.includes('var notSafari=/crios|fxios|edgios|opios|fbav|fban|instagram|micromessenger/i'));
   t('v112 statics: platformCards tags the visitor own (first) card id=myCard in both orders', serverSrc.includes("card(T.iosH, T.iosSteps, 'myCard')") && serverSrc.includes("card(T.androidH, T.androidSteps, 'myCard')"));
-  t('v112 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v112 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
   const instIos112 = await (await fetch(BASE + '/instalar', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } })).text();
   t('v112 http: /instalar for an iPhone UA serves the sheet and puts id=myCard on the FIRST card (the iOS one)', instIos112.includes('id="iosSheet"') && instIos112.indexOf('id="myCard"') > -1 && instIos112.indexOf('id="myCard"') < instIos112.indexOf('On Android') && instIos112.includes('On iPhone / iPad (Safari)'));
   const instEs112 = await (await fetch(BASE + '/instalar?lang=es')).text();
@@ -9321,7 +9341,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   // --- statics ---
   t('v124 statics: embedded endpoints + settle helper + PI kind wired in the server', serverSrc.includes('/embedded-checkout') && serverSrc.includes('/embedded-confirm') && serverSrc.includes('function settleCartLinkEmbedded(') && serverSrc.includes('cart-link-embedded') && serverSrc.includes('function supersedeCartLinkEmbedded('));
-  t('v124 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v124 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
 }
 
 
@@ -9485,7 +9505,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v118 statics: server CRM block + endpoints + stages wired', serverSrc.includes("p === '/api/admin/crm'") && serverSrc.includes('function crmFicha(') && serverSrc.includes('function crmCustomers(') && serverSrc.includes("'deposito_pendiente'") && serverSrc.includes("audit(user, 'crm.update'"));
   t('v118 statics: admin Clientes/CRM panel + ficha wired in the client (EN/ES labels, loadAdmin hook)', appJsSrc.includes('function loadAdminCrm(') && appJsSrc.includes('function openCrmFicha(') && appJsSrc.includes('loadAdminCrm();') && appJsSrc.includes('Depósito pendiente') && shellSrc.includes('id="adminCrm"') && shellSrc.includes('id="admSecCrm"'));
-  t('v118 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v118 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
   try { child18.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9565,7 +9585,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v119 statics: server lead endpoints + manual merge wired', serverSrc.includes("p === '/api/admin/crm/leads'") && serverSrc.includes('function crmManualEntry(') && serverSrc.includes('function crmAllCustomers(') && serverSrc.includes("audit(user, 'crm.lead.create'") && serverSrc.includes("audit(user, 'crm.lead.delete'"));
   t('v119 statics: admin add-lead form + manual badge + delete wired in the client (ADM119 EN/ES)', appJsSrc.includes('function toggleCrmLeadForm(') && appJsSrc.includes('function createCrmLead(') && appJsSrc.includes('function deleteCrmLead(') && appJsSrc.includes('ADM119') && appJsSrc.includes('Agregar lead') && appJsSrc.includes('/api/admin/crm/leads'));
-  t('v119 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v119 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
   try { child19.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9636,8 +9656,563 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v120 statics: server follow-up text builders wired (v110 reuse + review URL helper)', serverSrc.includes('function crmFollowUpTexts(') && serverSrc.includes('cartReminderText(best)') && serverSrc.includes('function crmReviewText(') && serverSrc.includes('followUpTexts: crmFollowUpTexts(e)'));
   t('v120 statics: admin Seguimiento block + copy wired in the client (ADM120 EN/ES)', appJsSrc.includes('ADM120') && appJsSrc.includes('function copyCrmFuText(') && appJsSrc.includes('function crmFuTextsHtml120(') && appJsSrc.includes('Textos de seguimiento') && appJsSrc.includes('followUpTexts'));
-  t('v120 statics: SW cache bumped to ghs-app-v124', swSrc.includes("const CACHE = 'ghs-app-v124'"));
+  t('v120 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
   try { child20.kill('SIGTERM'); } catch (e) {}
+}
+
+// ================= v125 DISPATCH — PART 1 =================
+// The dispatcher foundation: the role + its own login, the server-side
+// permissions wall, Gabriel's create/disable controls and the
+// commission-% setting. The queue, templates, assignment and the
+// commission ledger are Parts 2–5 and are NOT built here. Dedicated
+// instance, fixtures through the real API like the other blocks.
+{
+  const DATA_FILE21 = '/tmp/ghs-v17-test/data-v125.json';
+  const BASE21 = 'http://127.0.0.1:8991';
+  const env125 = { PORT: '8991', DATA_FILE: DATA_FILE21, NOMINATIM_BASE: 'http://127.0.0.1:8978', SSE_HEARTBEAT_MS: '300', SUPABASE_URL: '', SUPABASE_SERVICE_KEY: '', STRIPE_SECRET_KEY: 'sk_test_mock', STRIPE_API_BASE: 'http://127.0.0.1:8980/v1', STRIPE_PRICE_HOMECARE: 'price_hc_mock', STRIPE_WEBHOOK_SECRET: 'whsec_mock_test', RESEND_API_KEY: 're_mock', RESEND_API_BASE: 'http://127.0.0.1:8981' };
+  try { fs.mkdirSync('/tmp/ghs-v17-test', { recursive: true }); } catch (e) {}
+  try { fs.unlinkSync(DATA_FILE21); } catch (e) {}
+  const child21 = spawn('node', ['server.js'], { cwd: APP_DIR, env: Object.assign({}, process.env, env125), stdio: ['ignore', 'pipe', 'pipe'] });
+  child21.stderr.on('data', d => process.stderr.write('[app21] ' + d));
+  async function req21(method, p, opts = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
+    const r = await fetch(BASE21 + p, { method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    return { status: r.status, j };
+  }
+  async function waitUp21() { for (let i = 0; i < 60; i++) { try { const r = await fetch(BASE21 + '/api/health'); if (r.ok) return true; } catch (e) {} await sleep(250); } return false; }
+  t('v125 app21: the dispatch instance boots', await waitUp21());
+  await req21('POST', '/api/setup-admin', { body: { name: 'Team Admin', email: 'admin21@t.local', phone: '(707) 555-0000', password: 'adminpass1' } });
+  const A21 = (await req21('POST', '/api/login', { body: { email: 'admin21@t.local', password: 'adminpass1' } })).j.token;
+  await req21('POST', '/api/signup', { body: { name: 'Carlos Cliente', email: 'cust21@t.local', password: 'custpass1', role: 'customer' } });
+  const C21 = (await req21('POST', '/api/login', { body: { email: 'cust21@t.local', password: 'custpass1' } })).j.token;
+  t('v125 fixtures: admin + customer sign in', !!A21 && !!C21);
+  // --- the role can never be self-minted ---
+  const sneaky = await req21('POST', '/api/signup', { body: { name: 'Sneaky', email: 'sneaky21@t.local', password: 'sneakpass1', role: 'dispatcher' } });
+  t('v125 wall: public signup asking for role=dispatcher lands as a CUSTOMER — the role is admin-minted only', sneaky.status === 201 && sneaky.j.user.role === 'customer');
+  // --- admin creates the dispatcher ---
+  const noAuthCreate = await req21('POST', '/api/admin/dispatchers', { body: { name: 'Digi Pot', email: 'digi21@t.local', password: 'digipass1' } });
+  const custCreate = await req21('POST', '/api/admin/dispatchers', { token: C21, body: { name: 'Digi Pot', email: 'digi21@t.local', password: 'digipass1' } });
+  t('v125 admin: creating a dispatcher is admin-only (anon 401 / customer 403)', noAuthCreate.status === 401 && custCreate.status === 403);
+  const mk = await req21('POST', '/api/admin/dispatchers', { token: A21, body: { name: 'Digi Pot', email: 'digi21@t.local', password: 'digipass1' } });
+  t('v125 admin: dispatcher created — active, Phase A, no password hash ever leaves the server', mk.status === 201 && mk.j.dispatcher.status === 'active' && mk.j.dispatcher.phase === 'A' && !('pw' in mk.j.dispatcher) && mk.j.tempPassword === undefined);
+  const dup = await req21('POST', '/api/admin/dispatchers', { token: A21, body: { name: 'Digi Clone', email: 'digi21@t.local' } });
+  t('v125 admin: a duplicate email is rejected 409', dup.status === 409);
+  const mk2 = await req21('POST', '/api/admin/dispatchers', { token: A21, body: { name: 'Second Dispatcher', email: 'disp221@t.local' } });
+  t('v125 admin: a blank password mints a one-time temp password for Gabriel to hand over', mk2.status === 201 && typeof mk2.j.tempPassword === 'string' && mk2.j.tempPassword.length >= 8);
+  const D2 = (await req21('POST', '/api/login', { body: { email: 'disp221@t.local', password: mk2.j.tempPassword } })).j.token;
+  t('v125 login: the generated temp password signs its dispatcher in', !!D2);
+  // --- dispatcher login + home ---
+  const dlogin = await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } });
+  const D21 = dlogin.j.token;
+  t('v125 login: the dispatcher signs in with his OWN password and /api/me says role=dispatcher', dlogin.status === 200 && !!D21 && dlogin.j.user.role === 'dispatcher');
+  const home = await req21('GET', '/api/dispatch/home', { token: D21 });
+  t('v125 home: dispatcher home answers Phase A and the default 5% (v125 Part 2: the queue is LIVE — CRM-fed sections ride the same payload)', home.status === 200 && home.j.phase === 'A' && home.j.commissionPct === 5 && Array.isArray(home.j.queue) && !!home.j.sections && Array.isArray(home.j.sections.leads) && Array.isArray(home.j.sections.workOrders));
+  const homeAsCust = await req21('GET', '/api/dispatch/home', { token: C21 });
+  const homeAnon = await req21('GET', '/api/dispatch/home', {});
+  t('v125 home: the dispatch home is dispatcher-only (customer 403 / anon 401)', homeAsCust.status === 403 && homeAnon.status === 401);
+  // --- THE WALL: a dispatcher token reaches nothing else ---
+  const wallList = await req21('GET', '/api/admin/dispatchers', { token: D21 });
+  const wallMoney = await req21('GET', '/api/admin/money', { token: D21 });
+  const wallStripe = await req21('GET', '/api/admin/stripe/health', { token: D21 });
+  const wallAudit = await req21('GET', '/api/admin/audit', { token: D21 });
+  const wallMap = await req21('GET', '/api/admin/worker-locations', { token: D21 });
+  const wallCrm = await req21('GET', '/api/admin/crm', { token: D21 });
+  const wallWorker = await req21('GET', '/api/worker/connect/status', { token: D21 });
+  const wallCartWrite = await req21('POST', '/api/admin/carts', { token: D21, body: { customerName: 'X', items: [] } });
+  t('v125 wall: dispatcher token is DENIED admin list, money, Stripe health, audit, the master tech map, CRM, worker surface and cart writes — all 403', [wallList, wallMoney, wallStripe, wallAudit, wallMap, wallCrm, wallWorker, wallCartWrite].every(r => r.status === 403));
+  const meD = await req21('GET', '/api/me', { token: D21 });
+  t('v125 wall: his own doors still answer — /api/me returns his account', meD.status === 200 && meD.j.user.role === 'dispatcher');
+  // --- commission % setting ---
+  const badPct = await req21('POST', '/api/admin/settings', { token: A21, body: { dispatcherCommissionPct: 150 } });
+  const setPct = await req21('POST', '/api/admin/settings', { token: A21, body: { dispatcherCommissionPct: 7.5 } });
+  const home2 = await req21('GET', '/api/dispatch/home', { token: D21 });
+  const listD = await req21('GET', '/api/admin/dispatchers', { token: A21 });
+  t('v125 settings: commission % is validated (150 → 400) and stored server-side — admin list and dispatcher home both serve the new 7.5', badPct.status === 400 && setPct.status === 200 && setPct.j.dispatcherCommissionPct === 7.5 && home2.j.commissionPct === 7.5 && listD.j.commissionPct === 7.5 && listD.j.dispatchers.length === 2);
+  const setPctCust = await req21('POST', '/api/admin/settings', { token: C21, body: { dispatcherCommissionPct: 1 } });
+  t('v125 settings: the commission % stays admin-only (customer 403)', setPctCust.status === 403);
+  await req21('POST', '/api/admin/settings', { token: A21, body: { dispatcherCommissionPct: 5 } });
+  // --- Part 1.5: the direct channel + files ---
+  async function reqRaw21(p, token) { const r = await fetch(BASE21 + p, { headers: token ? { Authorization: 'Bearer ' + token } : {} }); return { status: r.status, type: r.headers.get('content-type') || '', buf: Buffer.from(await r.arrayBuffer()) }; }
+  const PDF21 = 'data:application/pdf;base64,' + Buffer.from('%PDF-1.4 fake work order 363458959').toString('base64');
+  const PNG21 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const sendWo = await req21('POST', '/api/admin/dispatchers/' + mk.j.dispatcher.id + '/thread/messages', { token: A21, body: { text: 'Work order for San Luis Obispo — parts are at the store now.', attachments: [{ name: 'wo-363458959.pdf', dataUrl: PDF21 }] } });
+  const att21 = sendWo.j.message && sendWo.j.message.attachments && sendWo.j.message.attachments[0];
+  t('v125 1.5: Gabriel sends text + a PDF work order into the dispatcher channel (attachment stored on the message with its own id + file url)', sendWo.status === 201 && !!att21 && att21.name === 'wo-363458959.pdf' && att21.mime === 'application/pdf' && att21.url === '/api/dispatch/files/' + att21.id);
+  const sendBogus = await req21('POST', '/api/admin/dispatchers/USR-NOPE/thread/messages', { token: A21, body: { text: 'hi' } });
+  const sendAsCust = await req21('POST', '/api/admin/dispatchers/' + mk.j.dispatcher.id + '/thread/messages', { token: C21, body: { text: 'hi' } });
+  t('v125 1.5: the admin side of the channel is admin-only and 404s an unknown dispatcher', sendBogus.status === 404 && sendAsCust.status === 403);
+  const dThread = await req21('GET', '/api/dispatch/thread', { token: D21 });
+  const dMsg21 = (dThread.j.messages || [])[0] || {};
+  t('v125 1.5: the dispatcher reads his thread — the work order is there, metadata only (no raw data URL rides the payload)', dThread.status === 200 && dMsg21.text === 'Work order for San Luis Obispo — parts are at the store now.' && (dMsg21.attachments || []).length === 1 && dMsg21.attachments[0].dataUrl === undefined);
+  const dl = await reqRaw21(att21.url, D21);
+  t('v125 1.5: the dispatcher downloads the file Gabriel sent him — 200, PDF content type, the exact bytes', dl.status === 200 && dl.type.includes('application/pdf') && dl.buf.toString('utf8').startsWith('%PDF-1.4'));
+  const dlOther = await reqRaw21(att21.url, D2);
+  const otherThread = await req21('GET', '/api/dispatch/thread', { token: D2 });
+  t('v125 1.5: ANOTHER dispatcher is denied that file (403) and his own thread is empty — channels are sealed per dispatcher', dlOther.status === 403 && otherThread.status === 200 && (otherThread.j.messages || []).length === 0);
+  const dlCust = await reqRaw21(att21.url, C21);
+  const dlAnon = await reqRaw21(att21.url, null);
+  const dlGhost = await reqRaw21('/api/dispatch/files/ATT-NOPE', D21);
+  t('v125 1.5: channel files answer 403 to a customer, 401 anonymous, 404 for an unknown file id', dlCust.status === 403 && dlAnon.status === 401 && dlGhost.status === 404);
+  const reply21 = await req21('POST', '/api/dispatch/thread/messages', { token: D21, body: { text: 'Done — signed completion form attached.', attachments: [{ name: 'signoff.png', dataUrl: PNG21 }] } });
+  const aThread = await req21('GET', '/api/admin/dispatchers/' + mk.j.dispatcher.id + '/thread', { token: A21 });
+  const aMsgs21 = aThread.j.messages || [];
+  const lastA21 = aMsgs21[aMsgs21.length - 1] || {};
+  t('v125 1.5: the dispatcher replies with a photo attachment and Gabriel sees it in the same thread', reply21.status === 201 && aMsgs21.length === 2 && lastA21.from === 'dispatcher' && (lastA21.attachments || [])[0].mime === 'image/png');
+  const badAtt = await req21('POST', '/api/dispatch/thread/messages', { token: D21, body: { text: 'x', attachments: [{ name: 'evil.exe', dataUrl: 'data:application/x-msdownload;base64,TVo=' }] } });
+  const emptyMsg = await req21('POST', '/api/dispatch/thread/messages', { token: D21, body: { text: '   ' } });
+  t('v125 1.5: an executable attachment is rejected 400 and an empty message is rejected 400', badAtt.status === 400 && emptyMsg.status === 400);
+  // --- disable: access dies immediately; reactivate restores it ---
+  const dispId = mk.j.dispatcher.id;
+  const dis = await req21('PATCH', '/api/admin/dispatchers/' + dispId, { token: A21, body: { status: 'disabled' } });
+  t('v125 admin: disable answers with the account disabled', dis.status === 200 && dis.j.dispatcher.status === 'disabled');
+  const homeDead = await req21('GET', '/api/dispatch/home', { token: D21 });
+  const meDead = await req21('GET', '/api/me', { token: D21 });
+  const threadDead = await req21('GET', '/api/dispatch/thread', { token: D21 });
+  const fileDead = await reqRaw21(att21.url, D21);
+  t('v125 disable: the already-live session dies on the spot — the old token resolves to nobody (401 on his own doors)', homeDead.status === 401 && meDead.status === 401);
+  t('v125 disable: the direct channel dies with the account — thread and his sent files both refuse the dead token (401)', threadDead.status === 401 && fileDead.status === 401);
+  const relogin = await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } });
+  t('v125 disable: a disabled dispatcher cannot sign in — generic 401, no reason leaked, no token', relogin.status === 401 && !relogin.j.token);
+  const re = await req21('PATCH', '/api/admin/dispatchers/' + dispId, { token: A21, body: { status: 'active' } });
+  const relogin2 = await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } });
+  t('v125 admin: reactivate restores sign-in', re.status === 200 && re.j.dispatcher.status === 'active' && relogin2.status === 200 && !!relogin2.j.token);
+  // --- the audit trail (spec §1: everything he does is on the record) ---
+  const audit21 = await req21('GET', '/api/admin/audit', { token: A21 });
+  const acts21 = (audit21.j.entries || []).map(e => e.action);
+  const loginEntry21 = (audit21.j.entries || []).find(e => e.action === 'auth.login' && e.actorEmail === 'digi21@t.local');
+  t('v125 audit: create, disable, reactivate and the % change are all on the record', acts21.includes('dispatcher.create') && acts21.includes('dispatcher.disable') && acts21.includes('dispatcher.reactivate') && acts21.includes('admin.settings'));
+  t('v125 1.5 audit: channel messages (both directions) land on the record as dispatch.message', acts21.includes('dispatch.message'));
+  t('v125 audit: the dispatcher sign-in is logged under HIS OWN name', !!loginEntry21);
+  // ================= v125 DISPATCH — PART 2 (the live queue + active work orders) =================
+  // The shared Stripe/Resend mocks are closed after the v124 block
+  // (see the cleanup above it) — Part 2's paid-order fixture drives a
+  // REAL cart checkout on this instance, so re-open them for this
+  // block. v125 runs last in the suite; nothing after it depends on
+  // the mocks being closed.
+  async function relisten125(srv, port) { await new Promise(r => { let done = false; const fin = () => { if (!done) { done = true; r(); } }; try { srv.once('error', fin); srv.listen(port, fin); } catch (e) { fin(); } setTimeout(fin, 1500); }); }
+  await relisten125(stripeMock, 8980);
+  await relisten125(resendMock, 8981);
+  // Fresh dispatcher sessions (Part 1's disable cycle killed the old ones).
+  const D21b = (await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } })).j.token;
+  const D22b = (await req21('POST', '/api/login', { body: { email: 'disp221@t.local', password: mk2.j.tempPassword } })).j.token;
+  t('v125 p2 fixtures: both dispatchers sign back in', !!D21b && !!D22b);
+  // --- queue fixtures: a manual CRM lead, an open cart, a paid order, today's job ---
+  const lead22 = await req21('POST', '/api/admin/crm/leads', { token: A21, body: { name: 'Lead Laura', zone: 'Vacaville', stage: 'nuevo', source: 'Google', phone: '(707) 555-0111' } });
+  t('v125 p2 fixture: the manual CRM lead is registered', lead22.status === 200);
+  const cart22 = await req21('POST', '/api/admin/carts', { token: A21, body: { items: [{ serviceId: 'garbage-disposal-swap', name: 'Garbage Disposal Swap', qty: 1, unitPrice: 175 }], customerName: 'Cart Carla', customerPhone: '7075550122', customerEmail: 'carla22@t.local' } });
+  const cart22Id = cart22.j.cart && cart22.j.cart.id;
+  t('v125 p2 fixture: the open cart exists (deposit due $50 on $175)', cart22.status === 201 && !!cart22Id);
+  const cart23 = await req21('POST', '/api/admin/carts', { token: A21, body: { items: [{ serviceId: 'faucet-replacement', name: 'Faucet Replacement', qty: 1, unitPrice: 135 }], customerName: 'Paid Pablo' } });
+  const cart23Id = cart23.j.cart && cart23.j.cart.id;
+  const cp23 = await req21('POST', '/api/carts/' + cart23Id + '/checkout', { body: { name: 'Paid Pablo', phone: '7075550133', email: 'pablo22@t.local', address: '22 Palm St', city: 'Vallejo', when: 'Tomorrow' } });
+  const sess23 = sessionForCart(cart23Id, 'payment');
+  await mockSessionPaid(sess23 && sess23.id);
+  await fetch(BASE21 + '/cart/' + cart23Id + '?paid=1&session_id=' + (sess23 && sess23.id));
+  t('v125 p2 fixture: the second cart converts into a deposit-paid order', cp23.status === 200 && !!sess23);
+  async function mkWorker22(name, email, phone, password) {
+    const su = await req21('POST', '/api/signup', { body: { name, email, phone, password, role: 'worker', workerClass: 'tecnico', profile: { skills: ['Handyman (general)'] } } });
+    const wid = su.j.user && su.j.user.id;
+    await req21('PATCH', '/api/workers/' + wid, { token: A21, body: { status: 'active' } });
+    const tok = (await req21('POST', '/api/login', { body: { email, password } })).j.token;
+    return { id: wid, token: tok };
+  }
+  const wally22 = await mkWorker22('Wally Worker', 'wally22@t.local', '(707) 555-0144', 'wallypass1');
+  await req21('POST', '/api/me/location', { token: wally22.token, body: { lat: 38.32, lng: -121.90 } }); // base ≈ 9 mi from the Fairfield site the mock geocoder returns
+  const fred22 = await mkWorker22('Far Fred', 'far22@t.local', '(707) 555-0155', 'farpass1');
+  await req21('POST', '/api/me/location', { token: fred22.token, body: { lat: 38.90, lng: -122.0369 } }); // base ≈ 45 mi out
+  const ned22 = await mkWorker22('NoLoc Ned', 'ned22@t.local', '(707) 555-0199', 'nedpass1'); // never shares a location, no base city — unmeasurable
+  const today22 = new Date().toISOString().slice(0, 10);
+  const job22 = await req21('POST', '/api/jobs', { token: A21, body: { service: 'TV Mounting', city: 'Fairfield', payOffer: 75, customerPrice: 175, customerName: 'Today Tina', customerPhone: '7075550166', address: '5 Today Ln, Fairfield', schedDate: today22, schedTime: '10:00 AM', assignedWorkerId: wally22.id, silent: true } });
+  const job22Id = job22.j.job && job22.j.job.id;
+  t('v125 p2 fixture: today\'s job is created pre-assigned (Claimed, scheduled today)', job22.status === 201 && !!job22Id && job22.j.job.status === 'Claimed');
+  // --- the queue on the dispatcher home ---
+  const homeQ = await req21('GET', '/api/dispatch/home', { token: D21b });
+  const secQ = homeQ.j.sections || {};
+  const leadRow = (secQ.leads || []).find(r => r.name === 'Lead Laura');
+  const cartRow = (secQ.carts || []).find(r => r.ref === cart22Id);
+  const orderRow = (secQ.orders || []).find(r => r.name === 'Paid Pablo');
+  const todayRow = (secQ.today || []).find(r => r.ref === job22Id);
+  t('v125 p2 queue: section (a) new CRM leads — the manual lead shows with name + zone', !!leadRow && leadRow.zone === 'Vacaville' && leadRow.kind === 'lead');
+  t('v125 p2 queue: section (b) open carts without deposit — Carla\'s cart shows the $50 deposit due on the $175 total', !!cartRow && cartRow.amount === 50 && cartRow.total === 175);
+  t('v125 p2 queue: section (c) paid-but-unassigned orders — Pablo\'s deposit-paid order shows with its $135 total', !!orderRow && orderRow.amount === 135 && orderRow.zone === 'Vallejo');
+  t('v125 p2 queue: section (d) today\'s jobs needing close-out — Tina\'s Claimed job shows as needing photos', !!todayRow && todayRow.needs === 'photos');
+  t('v125 p2 queue: the counts ride along and match the sections', homeQ.j.counts.leads === (secQ.leads || []).length && homeQ.j.counts.carts === (secQ.carts || []).length && homeQ.j.counts.orders === (secQ.orders || []).length && homeQ.j.counts.today === (secQ.today || []).length);
+  const secJson = JSON.stringify(secQ);
+  t('v125 p2 queue: the projection is WALLED — no customer phone/email, no worker pay, no Stripe ids anywhere in the sections', !secJson.includes('7075550166') && !secJson.includes('pablo22@t.local') && !secJson.includes('carla22@t.local') && !secJson.includes('"payOffer"') && !secJson.includes('pi_') && !secJson.includes('customerPhone') && !secJson.includes('customerEmail'));
+  // --- active work orders: admin creates, dispatcher creates ---
+  const woAdmin = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'NFD — hanging bars + banner', scope: 'Install parts to attach to track, standard-length hanging bars, and a window banner', name: 'NFD', sourceLabel: 'NFD', city: 'Fairfield', address: '281 Madonna Road, Fairfield', onsiteContact: 'Store team', instructions: 'Before + after photos, manager sign-off', dueDate: '2026-12-20', dispatcherId: dispId } });
+  const woA = woAdmin.j.workOrder || {};
+  t('v125 p2 WO: Gabriel creates an active WO on the dispatcher\'s plate — nueva, brief fields only, site geocoded at birth (offerable)', woAdmin.status === 201 && woA.status === 'nueva' && woA.dispatcherId === dispId && woA.createdByRole === 'admin' && woA.offerable === true && !!woA.coords && Math.abs(woA.coords.lat - 38.2499) < 0.01);
+  const woDisp = await req21('POST', '/api/dispatch/work-orders', { token: D21b, body: { title: 'Spartan — sink check', scope: 'Check the under-sink leak, photos before/after', name: 'Spartan', sourceLabel: 'Spartan', city: 'Fairfield', address: '100 Main St, Fairfield', onsiteContact: 'Manager on duty', instructions: 'Before + after photos' } });
+  const woD = woDisp.j.workOrder || {};
+  t('v125 p2 WO: the DISPATCHER creates an active WO from his side — it lands on HIS plate, stamped created-by him', woDisp.status === 201 && woD.dispatcherId === dispId && woD.createdBy === dispId && woD.createdByRole === 'dispatcher' && woD.status === 'nueva');
+  const admWoList = await req21('GET', '/api/admin/work-orders', { token: A21 });
+  const woDInAdmin = (admWoList.j.workOrders || []).find(w => w.id === woD.id);
+  t('v125 p2 WO: the dispatcher-created WO appears in Gabriel\'s admin list, marked with the dispatcher as its creator', !!woDInAdmin && woDInAdmin.createdByName === 'Digi Pot' && woDInAdmin.createdByRole === 'dispatcher');
+  const dispWoList = await req21('GET', '/api/dispatch/work-orders', { token: D21b });
+  t('v125 p2 WO: the dispatcher list carries his plate (both WOs above)', (dispWoList.j.workOrders || []).some(w => w.id === woA.id) && (dispWoList.j.workOrders || []).some(w => w.id === woD.id));
+  const woBannedD = await req21('POST', '/api/dispatch/work-orders', { token: D21b, body: { title: 'Sneaky WO', customerPhone: '7075550000' } });
+  const woBannedA = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Sneaky WO', billingEmail: 'billing@client.example' } });
+  t('v125 p2 WO: the create payload REJECTS contact channels / billing identifiers on BOTH sides (400) — the record has no field to hold them', woBannedD.status === 400 && woBannedA.status === 400 && !('customerPhone' in woD) && !('billingEmail' in woD));
+  // --- activation from channel files ---
+  const woFromFile = await req21('POST', '/api/dispatch/work-orders', { token: D21b, body: { title: 'NFD WO from the channel file', attachmentId: att21.id, city: 'Fairfield', address: '281 Madonna Road, Fairfield' } });
+  const woF = woFromFile.j.workOrder || {};
+  t('v125 p2 WO: the dispatcher activates a WO from a file on HIS OWN thread — the ATT record rides the WO', woFromFile.status === 201 && woF.sourceKind === 'file' && !!woF.attachment && woF.attachment.id === att21.id && woF.attachment.url === '/api/dispatch/files/' + att21.id);
+  const woCross = await req21('POST', '/api/dispatch/work-orders', { token: D22b, body: { title: 'Not my file', attachmentId: att21.id } });
+  t('v125 p2 WO: another dispatcher CANNOT activate a WO from a file on someone else\'s thread (403 — the sealed channel extends to activation)', woCross.status === 403);
+  const sendToD2 = await req21('POST', '/api/admin/dispatchers/' + mk2.j.dispatcher.id + '/thread/messages', { token: A21, body: { text: 'Your work order file.', attachments: [{ name: 'wo-d2.pdf', dataUrl: PDF21 }] } });
+  const att2Id = sendToD2.j.message && sendToD2.j.message.attachments && sendToD2.j.message.attachments[0] && sendToD2.j.message.attachments[0].id;
+  const woD2File = await req21('POST', '/api/dispatch/work-orders', { token: D22b, body: { title: 'D2 activates his own file', attachmentId: att2Id, city: 'Vallejo', address: '9 Harbor Way, Vallejo' } });
+  t('v125 p2 WO: the second dispatcher CAN activate a file Gabriel sent to HIS thread', sendToD2.status === 201 && !!att2Id && woD2File.status === 201 && woD2File.j.workOrder.attachment.id === att2Id && woD2File.j.workOrder.dispatcherId === mk2.j.dispatcher.id);
+  const woAdminFile = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Admin activates the channel file', attachmentId: att21.id, city: 'Fairfield', address: '281 Madonna Road, Fairfield' } });
+  t('v125 p2 WO: Gabriel activates a WO from any channel file — it defaults to the plate of the thread\'s owner', woAdminFile.status === 201 && woAdminFile.j.workOrder.dispatcherId === dispId && woAdminFile.j.workOrder.sourceKind === 'file');
+  const woGhostFile = await req21('POST', '/api/dispatch/work-orders', { token: D21b, body: { title: 'Ghost file', attachmentId: 'ATT-NOPE' } });
+  t('v125 p2 WO: an unknown attachment id is rejected 400', woGhostFile.status === 400);
+  // --- the status pipeline ---
+  const st1 = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D21b, body: { status: 'asignada' } });
+  const st2 = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D21b, body: { status: 'en_curso' } });
+  const st3 = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D21b, body: { status: 'hecha' } });
+  const st4 = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D21b, body: { status: 'cerrada' } });
+  t('v125 p2 WO: the dispatcher walks HIS WO through the pipeline nueva → asignada → en_curso → hecha → cerrada, history growing', st1.status === 200 && st2.status === 200 && st3.status === 200 && st4.status === 200 && st4.j.workOrder.status === 'cerrada' && st4.j.workOrder.history.length === 5);
+  const stBad = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D21b, body: { status: 'volando' } });
+  const stReopen = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D21b, body: { status: 'en_curso' } });
+  const stAdminReopen = await req21('PATCH', '/api/admin/work-orders/' + woD.id, { token: A21, body: { status: 'en_curso' } });
+  t('v125 p2 WO: an unknown status is 400, a dispatcher cannot reopen a CERRADA (400), Gabriel can (200)', stBad.status === 400 && stReopen.status === 400 && stAdminReopen.status === 200 && stAdminReopen.j.workOrder.status === 'en_curso');
+  const stNotMine = await req21('PATCH', '/api/dispatch/work-orders/' + woD.id, { token: D22b, body: { status: 'hecha' } });
+  t('v125 p2 WO: a dispatcher cannot move a WO on ANOTHER dispatcher\'s plate (403)', stNotMine.status === 403);
+  const woPool = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Pool WO — Vallejo fence check', name: 'Walk-in', city: 'Vallejo', address: '9 Harbor Way, Vallejo', scope: 'Check the fence line' } });
+  const woP = woPool.j.workOrder || {};
+  const poolJump = await req21('PATCH', '/api/dispatch/work-orders/' + woP.id, { token: D22b, body: { status: 'en_curso' } });
+  const poolClaim = await req21('PATCH', '/api/dispatch/work-orders/' + woP.id, { token: D22b, body: { status: 'asignada' } });
+  const poolStolen = await req21('PATCH', '/api/dispatch/work-orders/' + woP.id, { token: D21b, body: { status: 'hecha' } });
+  t('v125 p2 WO: the unassigned pool — jumping ahead is refused (403), claiming via asignada puts it on HIS plate, and then it is his alone', woPool.status === 201 && woP.dispatcherId === '' && poolJump.status === 403 && poolClaim.status === 200 && poolClaim.j.workOrder.dispatcherId === mk2.j.dispatcher.id && poolStolen.status === 403);
+  const homeWo = await req21('GET', '/api/dispatch/home', { token: D21b });
+  const woInQueue = (homeWo.j.sections.workOrders || []).find(w => w.id === woA.id);
+  const woClosedGone = (homeWo.j.sections.workOrders || []).some(w => w.id === woP.id);
+  t('v125 p2 WO: the home queue carries his active WOs — and NOT another dispatcher\'s claimed pool WO', !!woInQueue && !woClosedGone && homeWo.j.counts.workOrders === (homeWo.j.sections.workOrders || []).length);
+  // --- the 25-mile radius matcher + the WO maps ---
+  const mapD = await req21('GET', '/api/dispatch/work-orders/' + woA.id + '/map', { token: D21b });
+  const mapDtechs = (mapD.j.map && mapD.j.map.techs) || [];
+  const wallyPin = mapDtechs.find(t => t.id === wally22.id);
+  const fredPin = mapDtechs.find(t => t.id === fred22.id);
+  t('v125 p2 radius: the matcher returns the ~9 mi tech and EXCLUDES the ~45 mi tech (25-mile rule, Gabriel 2026-12-07)', mapD.status === 200 && mapD.j.map.offerable === true && !!wallyPin && wallyPin.miles > 3 && wallyPin.miles < 25 && !fredPin && mapD.j.map.radiusMiles === 25);
+  t('v125 p2 radius: pins come nearest first', mapDtechs.every((t, i) => i === 0 || mapDtechs[i - 1].miles <= t.miles));
+  const mapDJson = JSON.stringify(mapD.j.map || {});
+  t('v125 p2 map: the DISPATCHER map payload is WO-scoped — site + in-radius techs (name/distance/trade) only; no liveLoc, no lastLoc, no email/phone, no master-map fields, no unmeasured count', !!wallyPin && !!wallyPin.trade && !mapDJson.includes('liveLoc') && !mapDJson.includes('lastLoc') && !mapDJson.includes('@t.local') && !mapDJson.includes('unmeasuredTechs') && !mapDJson.includes('555-01'));
+  const mapA = await req21('GET', '/api/admin/work-orders/' + woA.id + '/map', { token: A21 });
+  t('v125 p2 map: the ADMIN map payload is complete — same in-radius techs PLUS the unmeasured count (Ned, no base) — and the far tech is out for Gabriel too', mapA.status === 200 && (mapA.j.map.techs || []).some(t => t.id === wally22.id) && !(mapA.j.map.techs || []).some(t => t.id === fred22.id) && typeof mapA.j.map.unmeasuredTechs === 'number' && mapA.j.map.unmeasuredTechs >= 1);
+  const mapNotMine = await req21('GET', '/api/dispatch/work-orders/' + woD.id + '/map', { token: D22b });
+  t('v125 p2 map: a WO map on another dispatcher\'s plate answers 403', mapNotMine.status === 403);
+  const woNoGeo = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Unlocatable WO', name: 'Vendor X', address: 'FAILGEO Plaza' } });
+  const mapNoGeo = await req21('GET', '/api/admin/work-orders/' + (woNoGeo.j.workOrder || {}).id + '/map', { token: A21 });
+  t('v125 p2 radius: a WO whose address cannot be geocoded is FLAGGED offerable:false with zero techs — never silently broadcast', woNoGeo.status === 201 && woNoGeo.j.workOrder.offerable === false && woNoGeo.j.workOrder.coords === null && mapNoGeo.status === 200 && mapNoGeo.j.map.offerable === false && (mapNoGeo.j.map.techs || []).length === 0);
+  // --- disable kills the Part 2 surfaces too ---
+  await req21('PATCH', '/api/admin/dispatchers/' + mk2.j.dispatcher.id, { token: A21, body: { status: 'disabled' } });
+  const homeDead2 = await req21('GET', '/api/dispatch/home', { token: D22b });
+  const woDead2 = await req21('GET', '/api/dispatch/work-orders', { token: D22b });
+  t('v125 p2 disable: a disabled dispatcher loses the queue AND the work orders (401 on both)', homeDead2.status === 401 && woDead2.status === 401);
+  await req21('PATCH', '/api/admin/dispatchers/' + mk2.j.dispatcher.id, { token: A21, body: { status: 'active' } });
+  // --- the audit trail for Part 2 ---
+  const auditP2 = await req21('GET', '/api/admin/audit', { token: A21 });
+  const p2Acts = auditP2.j.entries || [];
+  const woCreateByDisp = p2Acts.find(e => e.action === 'workorder.create' && e.actorEmail === 'digi21@t.local');
+  const woStatusByDisp = p2Acts.find(e => e.action === 'workorder.status' && e.actorEmail === 'digi21@t.local');
+  t('v125 p2 audit: WO creates and status changes land on the record — the dispatcher\'s under HIS name', !!woCreateByDisp && !!woStatusByDisp && p2Acts.some(e => e.action === 'workorder.assign'));
+  // ================= v125 PART 3 + PHOTO GATE + C–F =================
+  // --- B) the photo gate on regular jobs (the yard pattern) ---
+  const gateJob = await req21('POST', '/api/jobs', { token: A21, body: { service: 'Gate Check', city: 'Fairfield', payOffer: 75, customerPrice: 150, customerName: 'Gate Gail', customerPhone: '7075550177', address: '7 Gate Way, Fairfield', assignedWorkerId: wally22.id, silent: true } });
+  const GJ = gateJob.j.job && gateJob.j.job.id;
+  t('v125 gate fixture: a fresh job sits Claimed on Wally', gateJob.status === 201 && !!GJ && gateJob.j.job.status === 'Claimed');
+  await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { status: 'On my way' } });
+  await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { status: 'Arrived' } });
+  const gateNoPhotos = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { photosDone: true } });
+  t('v125 photo gate: Done is REFUSED (400) with NO photos on the job', gateNoPhotos.status === 400 && /BEFORE photo and an AFTER photo/.test(gateNoPhotos.j.error || ''));
+  const badPhoto = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { beforePhoto: 'not-an-image' } });
+  t('v125 photo gate: a non-image upload is refused 400 (isPhotoDataUrl — the yard rule)', badPhoto.status === 400);
+  const upBefore = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { beforePhoto: 'data:image/jpeg;base64,GATEBEFORE' } });
+  const gateOnePhoto = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { photosDone: true } });
+  t('v125 photo gate: BEFORE alone is not enough — Done still refused', upBefore.status === 200 && gateOnePhoto.status === 400);
+  const otherUp = await req21('PATCH', '/api/jobs/' + GJ, { token: fred22.token, body: { afterPhoto: 'data:image/jpeg;base64,WRONGTECH' } });
+  t('v125 photo gate: another tech cannot put photos on a job that is not his (403/404 — no existence oracle)', [403, 404].includes(otherUp.status));
+  const upAfter = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { afterPhoto: 'data:image/jpeg;base64,GATEAFTER' } });
+  const mineView = await req21('GET', '/api/jobs', { token: wally22.token });
+  const myGate = (mineView.j.jobs || []).find(j => j.id === GJ);
+  t('v125 photo gate: the assigned worker\'s job view carries both photos + photosReceived=false before Done', upAfter.status === 200 && !!myGate && myGate.beforePhoto === 'data:image/jpeg;base64,GATEBEFORE' && myGate.afterPhoto === 'data:image/jpeg;base64,GATEAFTER' && myGate.photosReceived === false);
+  const gateDone = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { photosDone: true } });
+  t('v125 photo gate: with BEFORE + AFTER on the job, Done succeeds and photosReceived flips (the auto-pay trigger at Done is untouched)', gateDone.status === 200 && gateDone.j.job.status === 'Done — photos sent' && gateDone.j.job.photosReceived === true);
+  const latePhoto = await req21('PATCH', '/api/jobs/' + GJ, { token: wally22.token, body: { beforePhoto: 'data:image/jpeg;base64,TOOLATE' } });
+  t('v125 photo gate: photos lock once the job is Done (409 — the yard rule)', latePhoto.status === 409);
+  // --- A) Part 3: the five one-tap templates ---
+  const tplOut = await req21('POST', '/api/dispatch/templates', { token: D21b, body: { kind: 'tech_outreach', ref: woA.id } });
+  t('v125 p3 templates: tech outreach renders from the WO — intro + city + scope + the ask', tplOut.status === 200 && tplOut.j.text.includes('Fairfield') && tplOut.j.text.includes('hanging bars') && /take a look/.test(tplOut.j.text));
+  t('v125 p3 templates: tech outreach carries NO price and NO site address (the settled dispatch sequence)', tplOut.status === 200 && !/\$\s?\d/.test(tplOut.j.text) && !/pay/i.test(tplOut.j.text) && !tplOut.j.text.includes('Madonna'));
+  const tplBrief = await req21('POST', '/api/dispatch/templates', { token: D21b, body: { kind: 'sub_brief', ref: woA.id } });
+  t('v125 p3 templates: the sub-brief carries ONLY the brief field set — site, scope, on-site contact, photo/report-back instructions', tplBrief.status === 200 && tplBrief.j.text.includes('281 Madonna Road') && tplBrief.j.text.includes('hanging bars') && tplBrief.j.text.includes('Store team') && tplBrief.j.text.includes('manager sign-off') && !tplBrief.j.text.includes('@') && !/707/.test(tplBrief.j.text));
+  const tplPay = await req21('POST', '/api/dispatch/templates', { token: D21b, body: { kind: 'pay_offer', payOffer: 150, service: 'TV Mounting' } });
+  t('v125 p3 templates: the pay offer states the amount + the $50/hr, $50-minimum rate (fired only after a tech confirms)', tplPay.status === 200 && tplPay.j.text.includes('$150.00') && tplPay.j.text.includes('$50/hr') && tplPay.j.text.includes('$50 minimum'));
+  const tplNudge = await req21('POST', '/api/dispatch/templates', { token: D21b, body: { kind: 'deposit_nudge', ref: cart22Id } });
+  t('v125 p3 templates: the deposit nudge IS the v110 cart text — the cart link + the $50.00 deposit ride along', tplNudge.status === 200 && tplNudge.j.text.includes('/cart/' + cart22Id) && tplNudge.j.text.includes('$50.00'));
+  const rqP3 = await req21('POST', '/api/requests', { body: { customerName: 'Review Rita', customerEmail: 'rita@t.local', customerPhone: '7075550188', service: 'Faucet Replacement', description: 'Kitchen faucet', city: 'Fairfield', address: '3 Review Rd', estimateType: 'inperson' } });
+  const tplReview = await req21('POST', '/api/dispatch/templates', { token: D21b, body: { kind: 'review_ask', ref: rqP3.j.request.id } });
+  t('v125 p3 templates: the review ask uses the OFFICIAL Google review link', tplReview.status === 200 && tplReview.j.text.includes('https://g.page/r/Ce0oW03tmveIEBM/review'));
+  const tplCust = await req21('POST', '/api/dispatch/templates', { token: C21, body: { kind: 'tech_outreach', city: 'Fairfield', scope: 'x' } });
+  const tplWorker = await req21('POST', '/api/dispatch/templates', { token: wally22.token, body: { kind: 'tech_outreach', city: 'Fairfield', scope: 'x' } });
+  t('v125 p3 wall: templates are dispatcher/admin only — customer and worker tokens get 403', tplCust.status === 403 && tplWorker.status === 403);
+  const tplBad = await req21('POST', '/api/dispatch/templates', { token: D21b, body: { kind: 'nope' } });
+  t('v125 p3 templates: an unknown kind is 400', tplBad.status === 400);
+  const wallNew = await req21('POST', '/api/jobs', { token: D21b, body: { service: 'x' } });
+  const wallNew2 = await req21('GET', '/api/admin/work-orders', { token: D21b });
+  t('v125 p3 wall: with the new endpoints live, a dispatcher STILL cannot reach non-dispatch routes (job create 403, admin WO list 403)', wallNew.status === 403 && wallNew2.status === 403);
+  const tplAudit = await req21('GET', '/api/admin/audit', { token: A21 });
+  t('v125 p3 audit: template renders land on the record under the actor\'s name', (tplAudit.j.entries || []).some(e => e.action === 'dispatch.template'));
+  // --- E) the one-tap relay ---
+  const relCart = await req21('POST', '/api/dispatch/relay', { token: D21b, body: { kind: 'cart', ref: cart22Id } });
+  t('v125 p3 relay: the cart relay builds a wa.me link to the customer phone with the /cart/<id> link in the text, plus an sms: fallback', relCart.status === 200 && relCart.j.waUrl.startsWith('https://wa.me/17075550122?text=') && decodeURIComponent(relCart.j.waUrl).includes('/cart/' + cart22Id) && relCart.j.smsUrl.startsWith('sms:+17075550122'));
+  const relOrder = await req21('POST', '/api/dispatch/relay', { token: A21, body: { kind: 'order', ref: rqP3.j.request.id } });
+  t('v125 p3 relay: the order relay carries the direct /estimate/<id> link', relOrder.status === 200 && relOrder.j.waUrl.startsWith('https://wa.me/17075550188') && decodeURIComponent(relOrder.j.waUrl).includes('/estimate/' + rqP3.j.request.id));
+  const relWo = await req21('POST', '/api/dispatch/relay', { token: A21, body: { kind: 'wo', ref: woA.id } });
+  t('v125 p3 relay: a WO with no linked order has NO relay (400) — a work order never holds a phone', relWo.status === 400);
+  const relCust = await req21('POST', '/api/dispatch/relay', { token: C21, body: { kind: 'cart', ref: cart22Id } });
+  t('v125 p3 relay: the relay is dispatcher/admin only (customer 403)', relCust.status === 403);
+  const homeAfterRelay = await req21('GET', '/api/dispatch/home', { token: D21b });
+  t('v125 p3 relay: the queue payload STILL carries no customer phone after relay use (the Phase A projection stands)', !JSON.stringify(homeAfterRelay.j.sections || {}).includes('7075550122'));
+  // --- F) commercial B2B intake ---
+  const commReq = await req21('POST', '/api/requests', { body: { customerName: 'Jane Coordinator', customerEmail: 'jane@nfd.example', customerPhone: '(929) 555-0100', service: '', description: 'Install hanging bars at the stockroom', city: 'San Luis Obispo', address: '281 Madonna Road', estimateType: 'inperson', commercial: { network: 'NFD', workOrderNo: '363458959', nte: 500 } } });
+  const commR = commReq.j.request || {};
+  t('v125 p3 commercial: the submission lands TAGGED (network + WO# + NTE) and pays NO estimate fee', commReq.status === 201 && !!commR.commercial && commR.commercial.network === 'NFD' && commR.commercial.workOrderNo === '363458959' && commR.commercial.nte === 500 && commR.estimateDue === 0);
+  const homeComm = await req21('GET', '/api/dispatch/home', { token: D21b });
+  const commLead = (homeComm.j.sections.leads || []).find(r => r.ref === commR.id);
+  t('v125 p3 commercial: the submission SURFACES in the dispatch queue as a COMMERCIAL lead (WO# in the concept, NTE as the amount)', !!commLead && commLead.source === 'COMMERCIAL' && commLead.commercial === true && commLead.concept.includes('363458959') && commLead.amount === 500);
+  const admReqs = await req21('GET', '/api/requests', { token: A21 });
+  const admComm = (admReqs.j.requests || []).find(r => r.id === commR.id);
+  t('v125 p3 commercial: Gabriel\'s request list carries the tag too', !!admComm && !!admComm.commercial && admComm.commercial.network === 'NFD');
+  // --- C) the neutral review card + D) the margin panel (client VM) ---
+  let rate2 = '', rate5 = '', rate0 = '';
+  try { rate2 = run("ratingHtml({id:'JX2', status:'Done — photos sent', rating:2, reviewText:'meh'})"); rate5 = run("ratingHtml({id:'JX5', status:'Done — photos sent', rating:5, reviewText:'great'})"); rate0 = run("ratingHtml({id:'JX0', status:'Done — photos sent', reviewable:true})"); } catch (e) {}
+  t('v125 C review card: a 2-STAR submission shows the Google review card (neutral — the same card for every rating, no gating)', typeof rate2 === 'string' && rate2.includes('grev-card') && rate2.includes('https://g.page/r/Ce0oW03tmveIEBM/review'));
+  t('v125 C review card: a 5-STAR submission shows the IDENTICAL card', typeof rate5 === 'string' && rate5.includes('grev-card') && rate5.includes('https://g.page/r/Ce0oW03tmveIEBM/review'));
+  t('v125 C review card: the card appears only AFTER a rating exists — the picker itself carries none', typeof rate0 === 'string' && !rate0.includes('grev-card'));
+  t('v125 E surfaces: no relay hooks on customer surfaces — the post-rating card carries no openRelay125', !String(rate2).includes('openRelay125') && !String(rate5).includes('openRelay125'));
+  let m1 = null, m2 = null, m3 = null;
+  try { m1 = run('ghsMarginPanel125(150, 75, false)'); m2 = run('ghsMarginPanel125(75, 50, true)'); m3 = run('ghsMarginPanel125(60, 50, false)'); } catch (e) {}
+  t('v125 D margin: Gabriel\'s formula — 150/75 → Stripe $4.65 + captain $7.50 → net $62.85 = 41.9% (above the floor)', !!m1 && m1.stripeFee === 4.65 && m1.captainOverride === 7.5 && m1.net === 62.85 && m1.pct === 41.9 && m1.belowFloor === false);
+  t('v125 D margin: the flat/junk case — the checkbox zeroes the captain override (Stripe $2.48, net $22.52)', !!m2 && m2.captainOverride === 0 && m2.stripeFee === 2.48 && m2.net === 22.52 && m2.belowFloor === false);
+  t('v125 D margin: a thin job flags BELOW Gabriel\'s 20% floor (60/50 → net $4.96 = 8.3%)', !!m3 && m3.net === 4.96 && m3.pct === 8.3 && m3.belowFloor === true);
+  // --- statics for the new pieces ---
+  t('v125 p3 statics: server carries the templates, the relay, the photo gate and the commercial tag', serverSrc.includes("p === '/api/dispatch/templates'") && serverSrc.includes('DISPATCH_TEMPLATE_KINDS') && serverSrc.includes('function tplTechOutreach(') && serverSrc.includes('function tplSubBrief(') && serverSrc.includes("p === '/api/dispatch/relay'") && serverSrc.includes('https://wa.me/') && serverSrc.includes('a BEFORE photo and an AFTER photo are required to mark a job done') && serverSrc.includes('r.commercial = {'));
+  t('v125 p3 statics: client carries the template/relay buttons, the job photo slots, the margin panel and the commercial form', appJsSrc.includes('function copyTemplate125(') && appJsSrc.includes('function openRelay125(') && appJsSrc.includes('function jobPhotoSlots125(') && appJsSrc.includes('function ghsMarginPanel125(') && appJsSrc.includes('function submitCommercial125(') && appJsSrc.includes('function googleReviewCard125(') && htmlSrc.includes('id="sec-commercial"') && htmlSrc.includes('id="jMarginPanel"') && htmlSrc.includes('id="jNoOverride"'));
+  // --- statics ---
+  t('v125 statics: server carries the wall, the role routes and the setting', serverSrc.includes('DISPATCHER WALL') && serverSrc.includes("p === '/api/dispatch/home'") && serverSrc.includes("p === '/api/admin/dispatchers'") && serverSrc.includes('dispatcherCommissionPct') && serverSrc.includes("role: 'dispatcher'"));
+  t('v125 statics: the client carries the dispatch room + admin controls (DISP125 EN/ES on the one toggle)', htmlSrc.includes('id="dispatchBox"') && htmlSrc.includes('id="adminDispatchers"') && appJsSrc.includes('DISP125') && appJsSrc.includes('function loadDispatch125(') && appJsSrc.includes('function loadAdminDispatchers125(') && appJsSrc.includes('Tu cola está vacía por ahora.'));
+  t('v125 1.5 statics: server carries the channel (thread routes, attachment gate, sealed file route)', serverSrc.includes("p === '/api/dispatch/thread'") && serverSrc.includes('function cleanDispatchAttachment(') && serverSrc.includes('function dispatchThreadOf(') && serverSrc.includes('dispFileMatch'));
+  t('v125 1.5 statics: client carries the thread on both sides (dispatcher room + admin panel)', htmlSrc.includes('id="dispatchThread"') && appJsSrc.includes('function sendDispMsg125(') && appJsSrc.includes('function sendAdminDispMsg125(') && appJsSrc.includes('function readFilesAsData125('));
+  t('v125 p2 statics: server carries the live queue, the work orders and the 25-mile matcher', serverSrc.includes('function dispatchQueueSections(') && serverSrc.includes('function createWorkOrder(') && serverSrc.includes('WO_RADIUS_MILES = 25') && serverSrc.includes("p === '/api/dispatch/work-orders'") && serverSrc.includes("p === '/api/admin/work-orders'") && serverSrc.includes('function techsInRadiusForWo(') && serverSrc.includes("'workorder.status'"));
+  t('v125 p2 statics: client carries the queue sections, the WO rooms and the WO map on both sides', htmlSrc.includes('id="dispatchWorkOrders"') && htmlSrc.includes('id="adminWorkOrders"') && appJsSrc.includes('function loadDispatchWorkOrders125(') && appJsSrc.includes('function loadAdminWorkOrders125(') && appJsSrc.includes('function toggleWoMap125(') && appJsSrc.includes('function createDispatchWo125(') && appJsSrc.includes('function dispQueueSection125('));
+  t('v125 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  // ================= v125 PART 4 — TECH OFFERS + ASSIGNMENT =================
+  const D41 = (await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } })).j.token;
+  const D42 = (await req21('POST', '/api/login', { body: { email: 'disp221@t.local', password: mk2.j.tempPassword } })).j.token;
+  const wendy22 = await mkWorker22('Wendy Worker', 'wendy22@t.local', '(707) 555-0113', 'wendypass1');
+  await req21('POST', '/api/me/location', { token: wendy22.token, body: { lat: 38.30, lng: -121.95 } }); // base ≈ 6 mi from the mock-geocoded site
+  t('v125 p4 fixtures: fresh dispatcher sessions + a second in-radius tech (Wendy)', !!D41 && !!D42 && !!wendy22.id);
+  async function admJob125(idv) { const d = await req21('GET', '/api/jobs', { token: A21 }); return (d.j.jobs || []).find(j => j.id === idv) || {}; }
+  async function finishJob125(tok, jobIdv) {
+    await req21('PATCH', '/api/jobs/' + jobIdv, { token: tok, body: { beforePhoto: 'data:image/jpeg;base64,BEFORE125' } });
+    await req21('PATCH', '/api/jobs/' + jobIdv, { token: tok, body: { afterPhoto: 'data:image/jpeg;base64,AFTER125' } });
+    return req21('PATCH', '/api/jobs/' + jobIdv, { token: tok, body: { photosDone: true } });
+  }
+  async function driveDone125(tok, jobIdv) {
+    await req21('PATCH', '/api/jobs/' + jobIdv, { token: tok, body: { status: 'On my way' } });
+    await req21('PATCH', '/api/jobs/' + jobIdv, { token: tok, body: { status: 'Arrived' } });
+    return finishJob125(tok, jobIdv);
+  }
+  // --- offers: in-radius only, nearest first, dispatcher never sees pay ---
+  const offAll = await req21('POST', '/api/dispatch/work-orders/' + woA.id + '/offer', { token: D41, body: { payOffer: 150, customerPrice: 300 } });
+  const offIds = (offAll.j.offers || []).map(o => o.workerId);
+  t('v125 p4 offers: offering woA reaches BOTH in-radius techs (Wally, Wendy) and NOT the 45-mi tech or the unmeasurable one', offAll.status === 200 && offIds.includes(wally22.id) && offIds.includes(wendy22.id) && !offIds.includes(fred22.id) && !offIds.includes(ned22.id));
+  t('v125 p4 offers: the DISPATCHER offer payload carries NO pay amount and NO customer price (Phase A wall — he typed them, they are never served back)', offAll.status === 200 && !JSON.stringify(offAll.j).includes('"payOffer"') && !JSON.stringify(offAll.j).includes('"customerPrice"'));
+  const wallyOff1 = await req21('GET', '/api/me/job-offers', { token: wally22.token });
+  const woOfferW = (wallyOff1.j.offers || []).find(o => o.woId === woA.id) || {};
+  const wendyOff1 = await req21('GET', '/api/me/job-offers', { token: wendy22.token });
+  const woOfferY = (wendyOff1.j.offers || []).find(o => o.woId === woA.id) || {};
+  t('v125 p4 offers: the TECH sees his offer — title, city, scope, HIS pay ($150) — and NO site address (it unlocks when he confirms)', !!woOfferW.id && woOfferW.payOffer === 150 && woOfferW.city === 'Fairfield' && !('address' in woOfferW) && !JSON.stringify(woOfferW).includes('Madonna'));
+  // --- first tech to confirm gets it ---
+  const confW = await req21('POST', '/api/me/job-offers/' + woOfferW.id + '/confirm', { token: wally22.token, body: {} });
+  const jobAId = confW.j.job && confW.j.job.id;
+  t('v125 p4 confirm: Wally confirms → a REAL job, Claimed, his, at the offered pay ($150)', confW.status === 200 && !!jobAId && confW.j.job.status === 'Claimed' && confW.j.job.mine === true && confW.j.job.payOffer === 150);
+  const jobAFull = await admJob125(jobAId);
+  t('v125 p4 confirm: the job record carries the WO link, the app payment marker and the dispatcher attribution (Digi)', jobAFull.workOrderId === woA.id && jobAFull.paymentType === 'app' && jobAFull.dispatchedBy && jobAFull.dispatchedBy.kind === 'dispatcher' && jobAFull.dispatchedBy.id === dispId);
+  const confLate = await req21('POST', '/api/me/job-offers/' + woOfferY.id + '/confirm', { token: wendy22.token, body: {} });
+  t('v125 p4 confirm: FIRST-confirm-wins — Wendy\'s confirm on the same WO is refused 409 (her offer was superseded)', confLate.status === 409);
+  const woAfter = await req21('GET', '/api/admin/work-orders', { token: A21 });
+  const woA2 = (woAfter.j.workOrders || []).find(w => w.id === woA.id) || {};
+  t('v125 p4 confirm: the WO points at the job (linkedJobId), moved to en_curso, and its ADMIN offer book shows confirmed + superseded WITH the pay', woA2.linkedJobId === jobAId && woA2.status === 'en_curso' && (woA2.offers || []).some(o => o.status === 'confirmed' && o.payOffer === 150) && (woA2.offers || []).some(o => o.status === 'superseded'));
+  const woDispView = await req21('GET', '/api/dispatch/work-orders', { token: D41 });
+  const woA2d = (woDispView.j.workOrders || []).find(w => w.id === woA.id) || {};
+  t('v125 p4 WO view: the DISPATCHER offer book carries NO pay amounts (wall holds on the new surface)', !!woA2d.id && (woA2d.offers || []).length >= 2 && !(woA2d.offers || []).some(o => 'payOffer' in o));
+  // --- the radius binds direct assignment too ---
+  const woRad = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Radius check WO', name: 'Vendor R', city: 'Fairfield', address: '100 Main St, Fairfield', scope: 'Check something' } });
+  const woR = woRad.j.workOrder || {};
+  const asFred = await req21('POST', '/api/admin/work-orders/' + woR.id + '/assign', { token: A21, body: { workerId: fred22.id } });
+  const asNed = await req21('POST', '/api/admin/work-orders/' + woR.id + '/assign', { token: A21, body: { workerId: ned22.id } });
+  t('v125 p4 radius: direct-assign REFUSES the 45-mi tech and the unmeasurable tech (400) — the 25-mile rule binds assignment, not just offers', woRad.status === 201 && asFred.status === 400 && asNed.status === 400 && /25 miles/.test(asFred.j.error || ''));
+  const offFred = await req21('POST', '/api/dispatch/work-orders/' + woR.id + '/offer', { token: D41, body: { workerIds: [fred22.id] } });
+  t('v125 p4 radius: a targeted offer naming an out-of-radius tech is refused 400 too', offFred.status === 400);
+  const asWendy = await req21('POST', '/api/admin/work-orders/' + woR.id + '/assign', { token: A21, body: { workerId: wendy22.id, hours: 2, customerPrice: 75 } });
+  const jobR = asWendy.j.job || {};
+  t('v125 p4 assign: two-tap direct assign lands Wendy on a real job — pay from the $50/hr model (2 h → $100), attribution = admin (Gabriel himself)', asWendy.status === 200 && jobR.assignedWorkerId === wendy22.id && jobR.payOffer === 100 && jobR.dispatchedBy && jobR.dispatchedBy.kind === 'admin');
+  // --- decline closes an offer ---
+  const woDec = await req21('POST', '/api/dispatch/work-orders', { token: D41, body: { title: 'Decline check WO', name: 'Walk-in', city: 'Fairfield', address: '100 Main St, Fairfield', scope: 'Small fix' } });
+  const woDc = woDec.j.workOrder || {};
+  await req21('POST', '/api/dispatch/work-orders/' + woDc.id + '/offer', { token: D41, body: { workerIds: [wendy22.id], payOffer: 60 } });
+  const wendyOff2 = await req21('GET', '/api/me/job-offers', { token: wendy22.token });
+  const decOffer = (wendyOff2.j.offers || []).find(o => o.woId === woDc.id) || {};
+  const decRes = await req21('POST', '/api/me/job-offers/' + decOffer.id + '/decline', { token: wendy22.token, body: {} });
+  const confDec = await req21('POST', '/api/me/job-offers/' + decOffer.id + '/confirm', { token: wendy22.token, body: {} });
+  t('v125 p4 decline: a declined offer is closed — confirming it afterwards is refused 409', decRes.status === 200 && confDec.status === 409);
+  // --- cash work orders ---
+  const woCash = await req21('POST', '/api/dispatch/work-orders', { token: D41, body: { title: 'Cash WO — gate fix', name: 'Walk-in', city: 'Fairfield', address: '100 Main St, Fairfield', scope: 'Fix the gate', paymentType: 'cash' } });
+  const woC = woCash.j.workOrder || {};
+  t('v125 p4 cash: a WO can be born a CASH job — the marker rides its record', woCash.status === 201 && woC.paymentType === 'cash');
+  await req21('POST', '/api/dispatch/work-orders/' + woC.id + '/offer', { token: D41, body: { workerIds: [wally22.id], payOffer: 120, customerPrice: 200 } });
+  const wallyOff2 = await req21('GET', '/api/me/job-offers', { token: wally22.token });
+  const cashOffer = (wallyOff2.j.offers || []).find(o => o.woId === woC.id) || {};
+  const confCash = await req21('POST', '/api/me/job-offers/' + cashOffer.id + '/confirm', { token: wally22.token, body: {} });
+  const jobCId = confCash.j.job && confCash.j.job.id;
+  const jobCFull = await admJob125(jobCId);
+  t('v125 p4 cash: the confirmed cash job carries paymentType=cash + the $200 customer price (it never waits on a Stripe payment)', confCash.status === 200 && jobCFull.paymentType === 'cash' && jobCFull.customerPrice === 200 && jobCFull.cashPaid === false);
+  // --- paid-order offers: the job hides from the open board until confirmed ---
+  const homeOrd = await req21('GET', '/api/dispatch/home', { token: D41 });
+  const pabloRow = ((homeOrd.j.sections || {}).orders || []).find(r => r.name === 'Paid Pablo') || {};
+  const offOrder = await req21('POST', '/api/dispatch/orders/' + pabloRow.ref + '/offer', { token: D41, body: {} });
+  const jobOId = offOrder.j.jobId;
+  t('v125 p4 order offers: a deposit-paid order can be offered — a job is created behind the offers (both in-radius techs)', offOrder.status === 200 && !!jobOId && (offOrder.j.offers || []).length === 2);
+  const nedBoard = await req21('GET', '/api/jobs', { token: ned22.token });
+  const claimByNed = await req21('POST', '/api/jobs/' + jobOId + '/claim', { token: ned22.token, body: {} });
+  t('v125 p4 order offers: the job is NOT on the open board for a tech who was not offered it, and a direct claim is refused 409 (dispatch-only)', !(nedBoard.j.jobs || []).some(j => j.id === jobOId) && claimByNed.status === 409);
+  const wallyOff3 = await req21('GET', '/api/me/job-offers', { token: wally22.token });
+  const ordOffer = (wallyOff3.j.offers || []).find(o => o.jobId === jobOId) || {};
+  const confOrd = await req21('POST', '/api/me/job-offers/' + ordOffer.id + '/confirm', { token: wally22.token, body: {} });
+  t('v125 p4 order offers: Wally confirms the order job — pay derived from the menu service (faucet 1.5 h × $50 = $75)', confOrd.status === 200 && confOrd.j.job.status === 'Claimed' && confOrd.j.job.payOffer === 75);
+  const offAgain = await req21('POST', '/api/dispatch/orders/' + pabloRow.ref + '/offer', { token: D41, body: {} });
+  t('v125 p4 order offers: an order that already has a job cannot be offered twice (409)', offAgain.status === 409);
+  // ================= v125 TRACKING — THE TWO LINKS =================
+  const techLinkD = await req21('POST', '/api/dispatch/tech-link', { token: D41, body: { jobId: jobAId } });
+  t('v125 track tech link: the dispatcher mints the TECH link for a job on his WO — it is the app deep link to that job card', techLinkD.status === 200 && String(techLinkD.j.url || '').endsWith('/#wjob=' + jobAId));
+  const techLinkNo = await req21('POST', '/api/dispatch/tech-link', { token: D41, body: { jobId: job22Id } });
+  t('v125 track tech link: a job NOT on one of his work orders is refused 403', techLinkNo.status === 403);
+  const trackMint = await req21('POST', '/api/admin/jobs/' + jobAId + '/track-link', { token: A21, body: {} });
+  const trkToken = trackMint.j.token || '';
+  t('v125 track link: Gabriel mints the customer tracking link — an unguessable TRK token + the public /track/ URL', trackMint.status === 200 && /^TRK-[0-9A-Fa-f]{12,}$/.test(trkToken) && String(trackMint.j.url || '').endsWith('/track/' + trkToken));
+  const trackPage = await reqRaw21('/track/' + trkToken, null);
+  const trackPageTxt = trackPage.buf.toString('utf8');
+  t('v125 track page: the public page loads with NO account and carries no address, no phone, no pay (the tech name arrives via the JSON state)', trackPage.status === 200 && trackPageTxt.includes('Your handyman is on the way') && !trackPageTxt.includes('Madonna') && !trackPageTxt.includes('555-01') && !trackPageTxt.includes('payOffer'));
+  const trkWait = await req21('GET', '/api/track/' + trkToken, {});
+  t('v125 track state: before On-my-way the state is WAITING — tech first name only, no live point', trkWait.status === 200 && trkWait.j.state === 'waiting' && trkWait.j.techFirstName === 'Wally' && !('liveLoc' in trkWait.j));
+  await req21('PATCH', '/api/jobs/' + jobAId, { token: wally22.token, body: { status: 'On my way' } });
+  const locPost = await req21('POST', '/api/jobs/' + jobAId + '/location', { token: wally22.token, body: { lat: 38.28, lng: -121.98 } });
+  const trkLive = await req21('GET', '/api/track/' + trkToken, {});
+  t('v125 track state: On my way + a location post → ENROUTE with the live point and an ETA (miles + minutes)', locPost.status === 200 && trkLive.status === 200 && trkLive.j.state === 'enroute' && !!trkLive.j.liveLoc && Math.abs(trkLive.j.liveLoc.lat - 38.28) < 0.001 && !!trkLive.j.eta && trkLive.j.eta.miles > 0 && trkLive.j.eta.minutes >= 1);
+  t('v125 track state: the enroute payload carries NO address, NO phone, NO pay, NO other jobs', !JSON.stringify(trkLive.j).includes('Madonna') && !JSON.stringify(trkLive.j).includes('555-01') && !JSON.stringify(trkLive.j).includes('payOffer') && !JSON.stringify(trkLive.j).includes('customerName'));
+  await req21('PATCH', '/api/jobs/' + jobAId, { token: wally22.token, body: { status: 'Arrived' } });
+  const trkEnd = await req21('GET', '/api/track/' + trkToken, {});
+  t('v125 track state: once Arrived, the page state is ENDED and the live point is GONE (location lives only during the trip)', trkEnd.status === 200 && trkEnd.j.state === 'ended' && !('liveLoc' in trkEnd.j));
+  const trkBad = await req21('GET', '/api/track/TRK-000000000000000000', {});
+  const trkBadPage = await reqRaw21('/track/TRK-000000000000000000', null);
+  t('v125 track link: an unknown token 404s on both the JSON state and the page', trkBad.status === 404 && trkBadPage.status === 404);
+  const trkRevoke = await req21('POST', '/api/admin/jobs/' + jobAId + '/revoke-track-link', { token: A21, body: {} });
+  const trkOld = await req21('GET', '/api/track/' + trkToken, {});
+  const trackMint2 = await req21('POST', '/api/admin/jobs/' + jobAId + '/track-link', { token: A21, body: {} });
+  t('v125 track link: revoking kills the old token; a fresh mint is a NEW token that works', trkRevoke.status === 200 && trkOld.status === 404 && trackMint2.status === 200 && trackMint2.j.token !== trkToken && (await req21('GET', '/api/track/' + trackMint2.j.token, {})).status === 200);
+  // ================= v125 PART 5 — THE COMMISSION LEDGER =================
+  const doneA = await finishJob125(wally22.token, jobAId);
+  t('v125 p5 fixture: the WO job (Digi-dispatched, $300 customer price) is Done', doneA.status === 200 && doneA.j.job.status === 'Done — photos sent');
+  const ledBefore = await req21('GET', '/api/dispatch/ledger', { token: D41 });
+  t('v125 p5 ledger: a Done job that is NOT paid in full accrues NOTHING yet', ledBefore.status === 200 && !(ledBefore.j.entries || []).some(e => e.jobId === jobAId) && ledBefore.j.totals.accrued === 0);
+  const markA = await req21('POST', '/api/admin/jobs/' + jobAId + '/mark-paid', { token: A21, body: { paid: true } });
+  t('v125 p5 ledger: marking it settled accrues Digi 5% of $300 = $15', markA.status === 200 && markA.j.dispatchCommission && markA.j.dispatchCommission.amount === 15);
+  const doneC = await driveDone125(wally22.token, jobCId);
+  const ledMid = await req21('GET', '/api/dispatch/ledger', { token: D41 });
+  t('v125 p5 ledger: the CASH job, Done but not yet marked paid, accrues nothing (cash counts only when Gabriel marks it)', doneC.status === 200 && !(ledMid.j.entries || []).some(e => e.jobId === jobCId));
+  const markC = await req21('POST', '/api/admin/jobs/' + jobCId + '/mark-paid', { token: A21, body: { paid: true } });
+  t('v125 p5 ledger: marking the cash job paid accrues 5% of $200 = $10 (Digi now at $25 accrued)', markC.status === 200 && markC.j.dispatchCommission && markC.j.dispatchCommission.amount === 10);
+  const doneO = await driveDone125(wally22.token, jobOId);
+  const admLed1 = await req21('GET', '/api/admin/dispatch-ledger', { token: A21 });
+  t('v125 p5 ledger: the deposit-only order job accrues NOTHING even when Done (deposit ≠ paid in full)', doneO.status === 200 && !(admLed1.j.entries || []).some(e => e.jobId === jobOId));
+  // $75 flat: a dispatcher-dispatched job whose charge is exactly $75
+  const woFlat = await req21('POST', '/api/dispatch/work-orders', { token: D41, body: { title: 'Flat WO — faucet fix', name: 'Walk-in', city: 'Fairfield', address: '100 Main St, Fairfield', scope: 'Swap a faucet' } });
+  const woFl = woFlat.j.workOrder || {};
+  await req21('POST', '/api/dispatch/work-orders/' + woFl.id + '/offer', { token: D41, body: { workerIds: [wendy22.id], payOffer: 75, customerPrice: 75 } });
+  const wendyOff3 = await req21('GET', '/api/me/job-offers', { token: wendy22.token });
+  const flatOffer = (wendyOff3.j.offers || []).find(o => o.woId === woFl.id) || {};
+  const confFlat = await req21('POST', '/api/me/job-offers/' + flatOffer.id + '/confirm', { token: wendy22.token, body: {} });
+  const jobFId = confFlat.j.job && confFlat.j.job.id;
+  await driveDone125(wendy22.token, jobFId);
+  const markF = await req21('POST', '/api/admin/jobs/' + jobFId + '/mark-paid', { token: A21, body: { paid: true } });
+  const admLed2 = await req21('GET', '/api/admin/dispatch-ledger', { token: A21 });
+  t('v125 p5 ledger: a $75 FLAT job accrues $0 — the job is stamped with the flat exclusion and NO ledger entry exists for it', markF.status === 200 && markF.j.dispatchCommission && markF.j.dispatchCommission.skipped === 'flat $75 service' && !(admLed2.j.entries || []).some(e => e.jobId === jobFId));
+  const doneR = await driveDone125(wendy22.token, jobR.id);
+  const markR = await req21('POST', '/api/admin/jobs/' + jobR.id + '/mark-paid', { token: A21, body: { paid: true } });
+  t('v125 p5 ledger: a job GABRIEL dispatched himself earns no commission (stamped, no entry)', doneR.status === 200 && markR.j.dispatchCommission && /Gabriel/.test(markR.j.dispatchCommission.skipped || '') && !(admLed2.j.entries || []).some(e => e.jobId === jobR.id));
+  // the bot dispatcher: attribution kind 'bot' — the % stays with the company
+  const mkBot = await req21('POST', '/api/admin/dispatchers', { token: A21, body: { name: 'GHS Bot', email: 'bot41@t.local', password: 'botpass41', isBot: true } });
+  const B41 = (await req21('POST', '/api/login', { body: { email: 'bot41@t.local', password: 'botpass41' } })).j.token;
+  t('v125 p5 bot: a dispatcher account can be minted AS THE BOT (isBot) and it signs in like any dispatcher', mkBot.status === 201 && mkBot.j.dispatcher.isBot === true && !!B41);
+  const woBot = await req21('POST', '/api/dispatch/work-orders', { token: B41, body: { title: 'Bot WO — light fixture', name: 'Walk-in', city: 'Fairfield', address: '100 Main St, Fairfield', scope: 'Swap a light fixture' } });
+  const woB = woBot.j.workOrder || {};
+  await req21('POST', '/api/dispatch/work-orders/' + woB.id + '/offer', { token: B41, body: { workerIds: [wendy22.id], payOffer: 100, customerPrice: 400 } });
+  const wendyOff4 = await req21('GET', '/api/me/job-offers', { token: wendy22.token });
+  const botOffer = (wendyOff4.j.offers || []).find(o => o.woId === woB.id) || {};
+  const confBot = await req21('POST', '/api/me/job-offers/' + botOffer.id + '/confirm', { token: wendy22.token, body: {} });
+  const jobBId = confBot.j.job && confBot.j.job.id;
+  const jobBFull = await admJob125(jobBId);
+  t('v125 p5 bot: a bot-offered job carries attribution kind=bot', confBot.status === 200 && jobBFull.dispatchedBy && jobBFull.dispatchedBy.kind === 'bot');
+  await driveDone125(wendy22.token, jobBId);
+  await req21('POST', '/api/admin/jobs/' + jobBId + '/mark-paid', { token: A21, body: { paid: true } });
+  const admLed3 = await req21('GET', '/api/admin/dispatch-ledger', { token: A21 });
+  const botEntry = (admLed3.j.entries || []).find(e => e.jobId === jobBId) || {};
+  t('v125 p5 bot: the bot job\'s ledger line is EXPLICIT — company_kept, amount $0, wouldBe $20 (5% of $400 stays with the company)', botEntry.dispatcherKind === 'bot' && botEntry.status === 'company_kept' && botEntry.amount === 0 && botEntry.wouldBe === 20);
+  const botLed = await req21('GET', '/api/dispatch/ledger', { token: B41 });
+  t('v125 p5 bot: the bot\'s own book shows $0 accrued and $20 kept by the company — nobody is owed for bot dispatch', botLed.status === 200 && botLed.j.totals.accrued === 0 && botLed.j.totals.companyKept === 20);
+  // weekly approval: admin-only, entries move accrued → approved → paid
+  const approveAsDisp = await req21('POST', '/api/admin/dispatch-ledger/approve', { token: D41, body: { dispatcherId: dispId } });
+  t('v125 p5 payout: approving a week is ADMIN-ONLY (a dispatcher token hits the wall, 403)', approveAsDisp.status === 403);
+  const approve = await req21('POST', '/api/admin/dispatch-ledger/approve', { token: A21, body: { dispatcherId: dispId } });
+  const payout41 = approve.j.payout || {};
+  t('v125 p5 payout: Gabriel approves Digi\'s week — one payout of $25 (the $15 + the $10), entries now approved', approve.status === 200 && payout41.amount === 25 && payout41.status === 'approved');
+  const paidOut = await req21('POST', '/api/admin/dispatch-ledger/payouts/' + payout41.id + '/paid', { token: A21, body: {} });
+  const ledFinal = await req21('GET', '/api/dispatch/ledger', { token: D41 });
+  t('v125 p5 payout: marking the payout paid moves Digi\'s book to $25 paid / $0 accrued (the payout itself stays manual/USDC)', paidOut.status === 200 && ledFinal.j.totals.paid === 25 && ledFinal.j.totals.accrued === 0);
+  // ================= v125 PART 6 — SEND IT TO GABRIEL =================
+  const escWo = await req21('POST', '/api/dispatch/escalate', { token: D41, body: { kind: 'wo', ref: woC.id, note: 'The client is asking for a discount — needs you.' } });
+  t('v125 p6 escalate: one tap on a WO sends the case to Gabriel — server-built context attached (title, status, tech confirmed)', escWo.status === 201 && escWo.j.escalation.status === 'open' && escWo.j.escalation.title.includes('Cash WO') && escWo.j.escalation.context.includes('tech already confirmed') && escWo.j.escalation.woId === woC.id && !!escWo.j.escalation.threadId);
+  const escCart = await req21('POST', '/api/dispatch/escalate', { token: D41, body: { kind: 'cart', ref: cart22Id, note: 'Cart is 3 days old.' } });
+  t('v125 p6 escalate: a queue row (open cart) escalates with its queue context (deposit facts ride along)', escCart.status === 201 && escCart.j.escalation.context.includes('deposit'));
+  const escNotMine = await req21('POST', '/api/dispatch/escalate', { token: D42, body: { kind: 'wo', ref: woC.id, note: 'not mine' } });
+  const escCust = await req21('POST', '/api/dispatch/escalate', { token: C21, body: { kind: 'wo', ref: woC.id, note: 'hi' } });
+  t('v125 p6 escalate: another dispatcher cannot escalate a WO on Digi\'s plate (403) and a customer cannot escalate at all (403)', escNotMine.status === 403 && escCust.status === 403);
+  const escThread = await req21('POST', '/api/dispatch/escalate', { token: D41, body: { kind: 'thread', note: 'Channel case' } });
+  t('v125 p6 escalate: the sealed channel itself can be escalated (the thread is linked)', escThread.status === 201 && escThread.j.escalation.kind === 'thread' && !!escThread.j.escalation.threadId);
+  const admEsc = await req21('GET', '/api/admin/dispatch-escalations', { token: A21 });
+  const escRow = (admEsc.j.escalations || []).find(e => e.id === escWo.j.escalation.id) || {};
+  t('v125 p6 admin: Gabriel sees the escalations in ONE place — open first, with the dispatcher\'s name and his note', admEsc.status === 200 && escRow.status === 'open' && escRow.fromName === 'Digi Pot' && escRow.note.includes('discount'));
+  const homeEsc = await req21('GET', '/api/dispatch/home', { token: D41 });
+  t('v125 p6 home: the dispatcher\'s home carries his own escalations (open)', (homeEsc.j.escalations || []).some(e => e.id === escWo.j.escalation.id && e.status === 'open'));
+  const escResolve = await req21('PATCH', '/api/admin/dispatch-escalations/' + escWo.j.escalation.id, { token: A21, body: { status: 'resolved' } });
+  const myEsc = await req21('GET', '/api/dispatch/escalations', { token: D41 });
+  t('v125 p6 resolve: Gabriel resolves it and the dispatcher sees the resolved status on his side', escResolve.status === 200 && escResolve.j.escalation.status === 'resolved' && (myEsc.j.escalations || []).some(e => e.id === escWo.j.escalation.id && e.status === 'resolved'));
+  // --- the wall, re-scanned across every new dispatcher payload ---
+  const wallScan = JSON.stringify({ sections: homeEsc.j.sections, ledger: ledFinal.j, esc: myEsc.j, wos: woDispView.j });
+  t('v125 wall re-scan: across home sections + ledger + escalations + WO list, a dispatcher payload still carries NO customer phone, NO pay amounts, NO Stripe ids', !wallScan.includes('555-01') && !wallScan.includes('"payOffer"') && !wallScan.includes('pi_') && !wallScan.includes('customerPhone'));
+  // --- statics for Parts 4–6 + tracking ---
+  t('v125 p4 statics: server carries offers, assignment, attribution and the cash marker', serverSrc.includes('function jobOffersOf(') && serverSrc.includes('function attributionOf(') && serverSrc.includes('function resolveOfferPay(') && serverSrc.includes("p === '/api/me/job-offers'") && serverSrc.includes('function createJobFromWorkOrder(') && serverSrc.includes('offerOnly'));
+  t('v125 p5 statics: server carries the ledger, the accrual rule and the bot company-kept line', serverSrc.includes('function accrueDispatcherCommission(') && serverSrc.includes('company_kept') && serverSrc.includes("p === '/api/dispatch/ledger'") && serverSrc.includes("p === '/api/admin/dispatch-ledger'") && serverSrc.includes('jobPaidInFullForDispatch'));
+  t('v125 p6 statics: server carries escalations on both sides', serverSrc.includes('function buildEscalation(') && serverSrc.includes("p === '/api/dispatch/escalate'") && serverSrc.includes("p === '/api/admin/dispatch-escalations'"));
+  t('v125 track statics: server carries the token, the public page and the link minters', serverSrc.includes("linkId('TRK')") && serverSrc.includes('function trackPageHtml(') && serverSrc.includes('trackApiMatch') && serverSrc.includes("'/api/dispatch/track-link'"));
+  t('v125 p4-6 statics: client carries the offer panels, the ledger books, the escalation buttons and the two links', appJsSrc.includes('function woOffersHtml125(') && appJsSrc.includes('function loadDispatchLedger125(') && appJsSrc.includes('function loadAdminDispatchLedger125(') && appJsSrc.includes('function escalate125(') && appJsSrc.includes('function jobLink125(') && appJsSrc.includes('function loadWorkerOffers125(') && appJsSrc.includes('ghsPendingWjob') && htmlSrc.includes('id="dispatchLedger"') && htmlSrc.includes('id="adminDispatchLedger"') && htmlSrc.includes('id="adminDispatchEscalations"') && htmlSrc.includes('id="dispEscThreadBtn"'));
+  try { child21.kill('SIGTERM'); } catch (e) {}
 }
 
 // ---------------- summary ----------------

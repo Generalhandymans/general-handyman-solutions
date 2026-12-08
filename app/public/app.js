@@ -857,7 +857,7 @@ en: {
   ordPlacedH: '✅ Order placed — ', ordDepositTpl: '💳 <b>Deposit paid: {dep}</b> — your job is booked. The balance of <b>{bal}</b> is due when the work is done — pay it right here in the app. The Team confirms your time within minutes.', ordPaidFullBody: '💳 <b>Paid in full.</b> The Team confirms your time within minutes.', ordFollow: ' Follow your order live — and message the Team — right here in the app.', ordWelcome: '🎉 Welcome to HomeCare! Your membership is active and its member price was applied to this order.', ordGoOrders: 'Go to my orders',
   reqNone: 'No requests yet.', reqLoadErr2: 'We could not load your requests.',
   msgCustomerWord: 'Customer', jobPhotoAlt: 'Job photo', threadNone: 'No messages yet.', threadPhCust: 'Message the customer...', threadPhTeam: 'Message the Team...', sendBtn: 'Send',
-  ratingYours: 'Your rating:', ratingTapFirst: 'Tap the stars first.',
+  ratingYours: 'Your rating:', ratingTapFirst: 'Tap the stars first.', ratingThanks: 'Thank you for your feedback!', ratingGoogleAsk: 'Reviews on Google help neighbors find us — yours counts, whatever your experience was.', ratingGoogleBtn: 'Review us on Google',
   ratingWaitPay: 'You can leave a review once the payment for this job is confirmed.',
   tlTitle: 'Job timeline', tl_created: 'Booked', tl_assigned: 'Technician assigned', tl_enroute: 'Technician on the way', tl_arrived: 'Technician arrived', tl_done: 'Work done', tl_paid: 'Paid in full', tl_status: 'Status update',
   pubRevAvgTpl: '{avg} ★ average from {n} verified review', pubRevAvgTplPl: '{avg} ★ average from {n} verified reviews', pubRevVerified: 'Verified job',
@@ -991,7 +991,7 @@ es: {
   ordPlacedH: '✅ Orden recibida — ', ordDepositTpl: '💳 <b>Anticipo pagado: {dep}</b> — tu trabajo está agendado. El saldo de <b>{bal}</b> se paga cuando el trabajo esté terminado — págalo aquí mismo en la app. El Team confirma tu hora en minutos.', ordPaidFullBody: '💳 <b>Pagado por completo.</b> El Team confirma tu hora en minutos.', ordFollow: ' Sigue tu orden en vivo — y escríbele al Team — aquí mismo en la app.', ordWelcome: '🎉 ¡Bienvenido a HomeCare! Tu membresía está activa y su precio de miembro se aplicó a esta orden.', ordGoOrders: 'Ir a mis órdenes',
   reqNone: 'Todavía no tienes solicitudes.', reqLoadErr2: 'No pudimos cargar tus solicitudes.',
   msgCustomerWord: 'Cliente', jobPhotoAlt: 'Foto del trabajo', threadNone: 'Todavía no hay mensajes.', threadPhCust: 'Mensaje al cliente...', threadPhTeam: 'Mensaje al Team...', sendBtn: 'Enviar',
-  ratingYours: 'Tu calificación:', ratingTapFirst: 'Toca las estrellas primero.',
+  ratingYours: 'Tu calificación:', ratingTapFirst: 'Toca las estrellas primero.', ratingThanks: '¡Gracias por tu comentario!', ratingGoogleAsk: 'Las reseñas en Google ayudan a que tus vecinos nos encuentren — la tuya cuenta, haya sido como haya sido tu experiencia.', ratingGoogleBtn: 'Reseñanos en Google',
   ratingWaitPay: 'Puedes dejar una reseña cuando el pago de este trabajo esté confirmado.',
   tlTitle: 'Línea de tiempo', tl_created: 'Agendado', tl_assigned: 'Técnico asignado', tl_enroute: 'Técnico en camino', tl_arrived: 'El técnico llegó', tl_done: 'Trabajo terminado', tl_paid: 'Pagado por completo', tl_status: 'Actualización de estado',
   pubRevAvgTpl: '{avg} ★ promedio de {n} reseña verificada', pubRevAvgTplPl: '{avg} ★ promedio de {n} reseñas verificadas', pubRevVerified: 'Trabajo verificado',
@@ -1894,6 +1894,9 @@ function routeNotifHash(){
   var conf = { req: ['reqcard-', ''], job: ['jobcard-', ''], wjob: ['wjobcard-', '#worker'], yard: ['yardcard-', '#memberships'], wyard: ['wyardcard-', '#worker'] }[m[1]];
   var elId = conf[0] + m[2];
   try { history.replaceState(null, '', location.pathname + location.search + conf[1]); } catch (e) { if (conf[1]) location.hash = conf[1]; }
+  // v125 (tech link): a #wjob= link opened while signed OUT keeps its
+  // target — the job opens the moment the tech's session exists.
+  if (m[1] === 'wjob' && !(me && me.role === 'worker')) { try { sessionStorage.setItem('ghsPendingWjob', m[2]); } catch (e) {} openPendingWjob125(); }
   render();
   focusCardWhenReady(elId, m[1] === 'yard' ? 'myYardVisits' : (m[1] === 'wyard' ? 'workerYardVisits' : ''));
   // v80.16: a worker's job notification opens the job DETAIL, not just
@@ -2058,6 +2061,7 @@ function render(){
   if (me && me.role === 'customer') syncMemberPicker();
   if (me && me.role === 'customer') syncHomeDetailsForm();
   document.getElementById('workerBox').style.display = me && me.role==='worker' ? 'block':'none';
+  document.getElementById('dispatchBox').style.display = me && me.role==='dispatcher' ? 'block':'none';
   document.getElementById('adminBox').style.display = me && me.role==='admin' ? 'block':'none';
   const rn = document.getElementById('roleNote');
   if (rn) {
@@ -2073,6 +2077,7 @@ function render(){
   if(!(me && me.role==='worker' && me.status==='active')) stopDutySharing();
   if(me && me.role==='worker'){ loadJobs(); loadWorkerYardVisits(); loadPayouts(); loadWorkerSales(); loadWorkerEstimates(); loadWorkerReferrals(); loadCaptainArea(); loadWorkerProfile(); initDutySharing(); }
   if(me && me.role==='admin'){ loadAdmin(); }
+  if(me && me.role==='dispatcher'){ loadDispatch125(); }
   // Direct HomeCare join: after login/signup with a pending join, go straight
   // to the plan's Stripe checkout.
 }
@@ -2576,7 +2581,7 @@ function jobTimelineHtml(j){
 const ratePicks = {};
 function ratingHtml(j){
   if (j.status !== 'Done — photos sent') return '';
-  if (j.rating) return '<div style="margin-top:8px"><b>' + CU('ratingYours') + '</b> <span style="color:#b26a00;font-size:18px">' + '★'.repeat(j.rating) + '☆'.repeat(5 - j.rating) + '</span>' + (j.reviewText ? '<br><span class="mut">&ldquo;' + escHtml(j.reviewText) + '&rdquo;</span>' : '') + '</div>';
+  if (j.rating) return '<div style="margin-top:8px"><b>' + CU('ratingYours') + '</b> <span style="color:#b26a00;font-size:18px">' + '★'.repeat(j.rating) + '☆'.repeat(5 - j.rating) + '</span>' + (j.reviewText ? '<br><span class="mut">&ldquo;' + escHtml(j.reviewText) + '&rdquo;</span>' : '') + googleReviewCard125() + '</div>';
   // v81: the server only accepts a review once the job's payment is
   // confirmed — until then the card says so instead of offering a
   // picker that would be refused.
@@ -2584,6 +2589,15 @@ function ratingHtml(j){
   let stars = '';
   for (let s = 1; s <= 5; s++) stars += '<button type="button" class="ghost" id="star-' + j.id + '-' + s + '" style="font-size:20px;padding:2px 8px" onclick="pickStars(\'' + j.id + '\',' + s + ')">☆</button>';
   return '<div style="margin-top:8px"><b>' + CU('ratingPrompt') + '</b><br>' + stars + '<br><input id="rateText-' + j.id + '" placeholder="' + CU('ratingPlaceholder') + '" style="width:100%"><button class="black" onclick="submitRating(\'' + j.id + '\')">' + CU('ratingSend') + '</button> <span class="mut" id="rateMsg-' + j.id + '"></span></div>';
+}
+// v125 (review card, NEUTRAL — Gabriel's settled rule): after ANY
+// rating (1–5 stars alike) the customer gets the same thank-you card
+// with the one-tap button to the official Google review link. The
+// button is NEVER conditioned on the star count and NEVER suppressed
+// for low ratings — showing it only to happy customers is review
+// gating, which violates Google policy and the policy-proof rule.
+function googleReviewCard125(){
+  return '<div class="grev-card" style="margin-top:8px;padding:8px 10px;border:1px solid #33333b;border-radius:10px"><b>' + CU('ratingThanks') + '</b><br><span class="mut">' + CU('ratingGoogleAsk') + '</span><br><a class="black" style="display:inline-block;margin-top:6px;padding:6px 12px;border-radius:8px;text-decoration:none" href="' + GOOGLE_REVIEW_URL + '" target="_blank" rel="noopener">⭐ ' + CU('ratingGoogleBtn') + '</a></div>';
 }
 function pickStars(idv, s){
   ratePicks[idv] = s;
@@ -2638,6 +2652,7 @@ async function loadJobs(){
   if (d.workerRating && d.workerRating.count) document.getElementById('workerStatus').textContent += WT('ratingLine').replace('{avg}', d.workerRating.average).replace('{n}', d.workerRating.count).replace('{jobs}', WT(d.workerRating.count === 1 ? 'ratedJob1' : 'ratedJobN'));
   document.getElementById('jobList').innerHTML = d.err ? listErrorHtml('loadJobs()', d.err) : (d.jobs.map(j=>'<div class="card" id="wjobcard-'+j.id+'"><b>'+j.id+'</b> — <span class="wjob-title">'+escHtml(j.service)+'</span> <span class="pill" data-wst="'+escHtml(j.status)+'">'+escHtml(j.status)+'</span><br>'+escHtml(j.description)+'<br><span class="mut">'+escHtml(j.city)+' • '+escHtml(j.when)+'</span>'+workerDistLine(j)+'<br>'+WT('payOffer')+' <span class="st wjob-pay">$'+escHtml(j.payOffer)+'</span>'+workerPayoutLine(j)+workerCommLine(j)+(j.mine?'<br>'+(j.infoReleased?'<b>'+WT('detailsConfirmed')+'</b> '+escHtml(j.address||''):'<b>'+WT('addressTime')+'</b> <span class="mut">'+WT('addressTimeNote')+'</span>')+(j.notes?'<br><b>'+WT('teamNotes')+'</b> '+escHtml(j.notes):''):'')+'<br><button class="ghost wact" onclick="openJobDetail(\''+j.id+'\')">'+WT('viewDetails')+'</button> '+workerJobBtns(j)+(j.mine?jobChatHtml(j):'')+'</div>').join('') || '<p class="mut">'+WT('noJobs')+'</p>');
   sndWorkerJobs(d.jobs || []);
+  loadWorkerOffers125();
   if (jobDetailId) openJobDetail(jobDetailId, true); // keep an open detail view in sync with the board
 }
 // ---------- v80.16: technician job DETAIL view ----------
@@ -2973,7 +2988,27 @@ async function paintConnectGateCard(){
   const heldLine816 = held816 > 0 ? '<br><span><b>' + WT('connectHeldLine').replace('{amt}', '$' + held816.toFixed(2)) + '</b></span>' : '';
   box.innerHTML = '<div class="card" style="border:1.5px solid #6b5518;background:#221a05"><b>' + WT('connectGateTitle') + '</b><br><span>' + WT('connectGateMsg') + '</span><br><span class="mut">' + WT('connectGateBody') + '</span>' + heldLine816 + '<br><button onclick="startConnect()" style="margin-top:8px">' + WT('connectGateBtn') + '</button></div>';
 }
-async function doneJob(idv){ await api('/api/jobs/'+idv,{method:'PATCH', body:JSON.stringify({photosDone:true})}); if (trackWatch && trackWatch.jobId === idv) stopWatchOnly(); loadJobs(); }
+async function doneJob(idv){ try { await api('/api/jobs/'+idv,{method:'PATCH', body:JSON.stringify({photosDone:true})}); } catch (e) { alert(e.message); return; } if (trackWatch && trackWatch.jobId === idv) stopWatchOnly(); loadJobs(); }
+// v125 photo gate: the yard pattern on regular jobs — inline BEFORE /
+// AFTER upload slots on the job card. The server refuses Done until
+// both photos are on the job; doneJob surfaces that refusal.
+function jobPhotoSlots125(j){
+  let h = '';
+  if (j.beforePhoto || j.afterPhoto) h += '<div class="photos">' + (j.beforePhoto ? '<img src="' + escAttr(j.beforePhoto) + '" alt="">' : '') + (j.afterPhoto ? '<img src="' + escAttr(j.afterPhoto) + '" alt="">' : '') + '</div>';
+  h += '<div class="row" style="margin-top:6px"><label class="ghost" style="display:inline-block;padding:6px 10px;border:1px solid currentColor;border-radius:8px;cursor:pointer">' + WT('beforePhoto') + '<input type="file" accept="image/*" style="display:none" onchange="jobPhotoChange(\'' + j.id + '\',\'beforePhoto\',this)"></label><label class="ghost" style="display:inline-block;padding:6px 10px;border:1px solid currentColor;border-radius:8px;cursor:pointer">' + WT('afterPhoto') + '<input type="file" accept="image/*" style="display:none" onchange="jobPhotoChange(\'' + j.id + '\',\'afterPhoto\',this)"></label></div>';
+  if (!j.beforePhoto || !j.afterPhoto) h += '<div class="mut" style="margin-top:4px">' + WT('needsPhotos') + '</div>';
+  return h;
+}
+async function jobPhotoChange(idv, key, input){
+  const f = input && input.files && input.files[0];
+  if (!f) return;
+  try {
+    const url = await fileToDataUrl(f);
+    const body = {}; body[key] = url;
+    await api('/api/jobs/' + idv, { method: 'PATCH', body: JSON.stringify(body) });
+    loadJobs();
+  } catch (e) { alert((WT('photoFailed') || 'Photo failed') + ': ' + e.message); }
+}
 // ---------- Notification sound (added 2026-10-21, v22) ----------
 // A short synthesized WebAudio chime — no audio files. Browsers refuse
 // audio before a user gesture, so the AudioContext arms on the first
@@ -3577,7 +3612,7 @@ function workerJobBtns(j){
     if (trackWatch && trackWatch.jobId === j.id) h += '<span class="pill">' + WT('sharingLoc') + '</span> <button class="ghost wact" onclick="stopSharing(\'' + j.id + '\')">' + WT('stopSharing') + '</button> ';
     else h += '<button class="ghost wact" onclick="startSharing(\'' + j.id + '\')">' + WT('resumeSharing') + '</button> ';
   }
-  if (!j.photosReceived) h += '<button class="black wact" onclick="doneJob(\'' + j.id + '\')">' + WT('markDone') + '</button>';
+  if (!j.photosReceived) { h += '<button class="black wact" onclick="doneJob(\'' + j.id + '\')">' + WT('markDone') + '</button>'; h += jobPhotoSlots125(j); }
   return h;
 }
 // Customer/admin side: the live map block inside a job card. The customer
@@ -4265,7 +4300,7 @@ function toggleWorkerDetail(wid, btn){
 // code inside each loader is the exact code loadAdmin ran.
 async function loadAdminRequests(){
   const rq=await api('/api/requests').catch(()=>({requests:[]}));
-  document.getElementById('adminRequests').innerHTML = rq.requests.map(function(r){ return '<div class="card" id="reqcard-'+r.id+'"><b>'+r.id+'</b> — '+escHtml(r.service)+' <span class="pill">'+escHtml(r.status)+'</span>'+estimateStatusBadgeHtml(r)+(r.techCreated?'<span class=\"pill\" style=\"background:#7c3aed;color:#fff\">🧾 Tech estimate · '+escHtml(r.createdByWorkerName||'')+'</span>':'')+'<br><span class="mut">'+escHtml(r.customerName||'Customer')+(r.customerEmail?' • '+escHtml(r.customerEmail):'')+(r.customerPhone?' • '+escHtml(r.customerPhone):'')+'<br>'+escHtml(r.description)+' • '+escHtml(r.city)+' • '+escHtml(r.address)+' • '+escHtml(r.when)+'</span>'+estimateHtml(r,false)+(r.estimate?'<div style="margin:8px 0"><button class="ghost" onclick="copyEstimateLink(\''+r.id+'\')">Copy public estimate link</button> <span class="mut">no account needed — customer approves + pays from the link</span></div>':'')+adminPaymentHtml(r)+adminHoldPanelHtml(r)+threadHtml(r)+estimateBuilderHtml(r)+'<div style="margin-top:10px"><button class="ghost" onclick="delRequest(\''+r.id+'\')">Delete quote/request</button></div>'+(r.quote!=null?'<div style="margin-top:10px;border-top:1px dashed #33333b;padding-top:10px"><b>Post as a job for the workers</b> <span class="mut">(prefilled from this quote — you confirm before posting)</span><br><span class="mut">Worker pay $</span> <input id="jp-'+r.id+'" type="number" style="width:120px" value="'+(r.quote?Math.round(r.quote*2/3):'')+'"> <span class="mut">Customer price $'+(r.quote||'')+' • Extra info for the worker (Team only, customer never sees this)</span><br><input id="jn-'+r.id+'" placeholder="Gate code, parking, tools needed, heads-up..." style="width:100%"><br><button class="black" onclick="postFromRequest(\''+r.id+'\','+(r.quote||0)+')">Review & post job</button></div>':'')+'</div>'; }).join('') || '<div class="empty"><p class="mut">No requests yet.</p></div>';
+  document.getElementById('adminRequests').innerHTML = rq.requests.map(function(r){ return '<div class="card" id="reqcard-'+r.id+'"><b>'+r.id+'</b> — '+escHtml(r.service)+' <span class="pill">'+escHtml(r.status)+'</span>'+estimateStatusBadgeHtml(r)+(r.techCreated?'<span class=\"pill\" style=\"background:#7c3aed;color:#fff\">🧾 Tech estimate · '+escHtml(r.createdByWorkerName||'')+'</span>':'')+'<br><span class="mut">'+escHtml(r.customerName||'Customer')+(r.customerEmail?' • '+escHtml(r.customerEmail):'')+(r.customerPhone?' • '+escHtml(r.customerPhone):'')+'<br>'+escHtml(r.description)+' • '+escHtml(r.city)+' • '+escHtml(r.address)+' • '+escHtml(r.when)+'</span>'+estimateHtml(r,false)+(r.estimate?'<div style="margin:8px 0"><button class="ghost" onclick="copyEstimateLink(\''+r.id+'\')">Copy public estimate link</button> <span class="mut">no account needed — customer approves + pays from the link</span></div>':'')+adminPaymentHtml(r)+adminHoldPanelHtml(r)+threadHtml(r)+(r.customerPhone?'<div style="margin-top:8px">'+relayBtn125('order',r.id,DISP125.en)+'</div>':'')+estimateBuilderHtml(r)+'<div style="margin-top:10px"><button class="ghost" onclick="delRequest(\''+r.id+'\')">Delete quote/request</button></div>'+(r.quote!=null?'<div style="margin-top:10px;border-top:1px dashed #33333b;padding-top:10px"><b>Post as a job for the workers</b> <span class="mut">(prefilled from this quote — you confirm before posting)</span><br><span class="mut">Worker pay $</span> <input id="jp-'+r.id+'" type="number" style="width:120px" value="'+(r.quote?Math.round(r.quote*2/3):'')+'"> <span class="mut">Customer price $'+(r.quote||'')+' • Extra info for the worker (Team only, customer never sees this)</span><br><input id="jn-'+r.id+'" placeholder="Gate code, parking, tools needed, heads-up..." style="width:100%"><br><button class="black" onclick="postFromRequest(\''+r.id+'\','+(r.quote||0)+')">Review & post job</button></div>':'')+'</div>'; }).join('') || '<div class="empty"><p class="mut">No requests yet.</p></div>';
   window._adminReqCache={}; rq.requests.forEach(function(r){ window._adminReqCache[r.id]=r; seedEstimateBuilder(r); });
   sndAdminRequests(rq.requests);
 }
@@ -4336,6 +4371,9 @@ async function loadAdmin(){
   loadAdminBotStats();
   loadAdminCartRescue();
   loadAdminCrm();
+  wireMarginPanel125();
+  loadAdminDispatchers125();
+  loadAdminWorkOrders125();
   loadAdminSprint();
   loadAdminSystem();
   loadAdminCarts();
@@ -4624,7 +4662,7 @@ async function loadAdminCartRescue(){
       const txt = r.textedAt ? ' · <span class="mut">' + S.texted + ' · ' + escHtml(String(r.textedAt).slice(0, 10)) + (r.manualTexts ? ' · ×' + r.manualTexts : '') + '</span>' : '';
       const btn = r.customerEmail ? '<button class="black" onclick="cartRescueRemind(\'' + r.id + '\')">' + S.remind + '</button>' : '<button class="ghost" disabled title="' + S.noEmail + '">' + S.remind + '</button>';
       const txtBtn = r.customerPhone ? '<button class="ghost" onclick="cartRescueText(\'' + r.id + '\')">' + S.copyText + '</button>' : '<button class="ghost" disabled title="' + S.noPhone + '">' + S.copyText + '</button>';
-      return '<div class="card"><b>' + escHtml(r.id) + '</b> — ' + escHtml(r.customerName || '') + '<br><span class="mut">' + contact + (contact ? ' · ' : '') + age + '</span>' + rem + txt + '<div style="margin-top:6px">' + S.total + ': <b>' + moneyFmt(r.total || 0) + '</b> · ' + S.depositDue + ': <b class="st">' + moneyFmt(r.depositDue || 0) + '</b></div><div class="row" style="margin-top:8px">' + btn + txtBtn + '</div></div>';
+      return '<div class="card"><b>' + escHtml(r.id) + '</b> — ' + escHtml(r.customerName || '') + '<br><span class="mut">' + contact + (contact ? ' · ' : '') + age + '</span>' + rem + txt + '<div style="margin-top:6px">' + S.total + ': <b>' + moneyFmt(r.total || 0) + '</b> · ' + S.depositDue + ': <b class="st">' + moneyFmt(r.depositDue || 0) + '</b></div><div class="row" style="margin-top:8px">' + btn + txtBtn + (r.customerPhone ? ' ' + relayBtn125('cart', r.id, DISP125.en) : '') + '</div></div>';
     }).join('');
     host.innerHTML = h;
   } catch (e) { host.innerHTML = '<p class="mut">' + S.couldNot + '</p>'; }
@@ -5339,6 +5377,605 @@ async function loadAdminAudit(){
     el.innerHTML = es.length ? es.map(function(e){ return '<div class="card" style="padding:8px 12px;margin-bottom:6px"><span class="mut">'+escHtml(new Date(e.at).toLocaleString())+'</span> — <b>'+escHtml(e.action)+'</b>'+(e.target?' '+escHtml(e.target):'')+(e.detail?' · '+escHtml(e.detail):'')+'<br><span class="mut">'+escHtml(e.actorEmail||'system / customer action')+'</span></div>'; }).join('') : '<div class="empty"><p class="mut">No activity logged yet — actions you take in this panel will appear here.</p></div>';
   }catch(e){}
 }
+// ---------- v125 DISPATCH (Part 1) ----------
+// The dispatcher's whole world: his queue screen. Part 1 ships the room
+// and the empty state — the queue cards, one-tap templates, two-tap
+// assignment and his commission ledger arrive in Parts 2–5. His texts
+// ride the app's ONE language toggle (menuLang / ghsMenuLang), a single
+// language at a time like every other surface.
+const DISP125 = {
+  en: { title: 'Dispatch', hello: 'Hi {name} — this is your work screen.', queue: 'Work queue', empty: 'Nothing in your queue yet.', emptySub: 'When the Team turns on your queue, your follow-ups and the jobs you dispatch will appear here.', phase: 'Phase A — follow-ups', comm: 'Your commission: {pct}%', loadErr: 'Could not load your screen.', thread: 'Messages from the Team', threadSub: 'Your direct line with Gabriel — work orders, documents and photos he sends you land here. You can reply with text and files (for example, a signed-off completion form).', threadEmpty: 'No messages yet.', ph: 'Write to the Team…', send: 'Send', team: 'Team',
+    secLeads: 'New leads', secCarts: 'Carts waiting on a deposit', secOrders: 'Paid — waiting for a tech', secToday: "Today's jobs — close-out", days: '{n}d waiting', depositOf: 'deposit of', needsPhotos: 'needs photos', needsBalance: 'balance due',
+    woTitle: 'Active work orders', woNew: 'New work order', woEmpty: 'No active work orders on your plate.', woPost: 'Post work order', woAtt: 'Attached file', woUseFile: '➕ Work order from this file', woNoCoords: '⚠️ No site coordinates yet — this work order cannot be offered to techs until its address is located.', woMapBtn: '🗺 Map & nearby techs', woTechsNear: 'Techs within 25 mi', woNoTechs: 'No techs within 25 miles of this site.', woUnassigned: 'Unassigned — claim it by moving it to Assigned.', woBy: 'posted by', woDue: 'due', st: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' },
+    tplTech: '📣 Text a tech', tplPay: '💵 Pay offer', tplBrief: '📋 Job brief', tplDeposit: '🧾 Deposit nudge', tplReview: '⭐ Review ask', tplCopied: 'Template copied — paste it in your channel and send it.', tplFailed: 'Could not build that template', tplPayPrompt: 'Pay offer $ (ex: 150)', relay: '📲 WhatsApp / SMS', relayFailed: 'No message link for this one',
+    offer: '📤 Offer to techs', offerOne: 'Offer', assign: 'Assign', offerAll: 'Offer to all nearby techs', offersTitle: 'Offers', offersNone: 'No offers yet.', offSt: { offered: 'offered', confirmed: 'confirmed ✓', declined: 'declined', superseded: 'taken by another tech', expired: 'expired' }, payType: 'Payment', payApp: 'App / Stripe', payCash: 'Cash', payIn: 'Tech pay $', custIn: 'Customer $', jobLinked: 'Job', techLink: '📲 Tech link', trackLink: '📍 Live tracking link', linkCopied: 'Link copied — send it in your channel.', revokeTrack: 'Revoke tracking link',
+    escBtn: '🚨 Send it to Gabriel', escPrompt: 'Why does this need Gabriel? (one line)', escSent: 'Sent to Gabriel — he decides.', ledger: 'Your commission book', ledAccrued: 'accrued', ledApproved: 'approved', ledPaid: 'paid out', ledKept: 'kept by the company (bot-dispatched)', noEntries: 'No commission entries yet.', myEsc: 'Your cases sent to Gabriel' },
+  es: { title: 'Despacho', hello: 'Hola {name} — esta es tu pantalla de trabajo.', queue: 'Cola de trabajo', empty: 'Tu cola está vacía por ahora.', emptySub: 'Cuando el Team active tu cola, aquí aparecerán tus seguimientos y los trabajos que despaches.', phase: 'Fase A — seguimientos', comm: 'Tu comisión: {pct}%', loadErr: 'No se pudo cargar tu pantalla.', thread: 'Mensajes del Team', threadSub: 'Tu línea directa con Gabriel — aquí llegan las órdenes de trabajo, documentos y fotos que te mande. Puedes responder con texto y archivos (por ejemplo, una hoja de cierre firmada).', threadEmpty: 'Todavía no hay mensajes.', ph: 'Escribe al Team…', send: 'Enviar', team: 'Team',
+    secLeads: 'Leads nuevos', secCarts: 'Carritos esperando depósito', secOrders: 'Pagados — esperando técnico', secToday: 'Trabajos de hoy — cierre', days: '{n}d esperando', depositOf: 'depósito de', needsPhotos: 'faltan fotos', needsBalance: 'saldo pendiente',
+    woTitle: 'Órdenes de trabajo activas', woNew: 'Nueva orden de trabajo', woEmpty: 'No tienes órdenes de trabajo activas.', woPost: 'Publicar orden de trabajo', woAtt: 'Archivo adjunto', woUseFile: '➕ Orden de trabajo desde este archivo', woNoCoords: '⚠️ Todavía sin coordenadas del sitio — esta orden no se puede ofrecer a técnicos hasta ubicar su dirección.', woMapBtn: '🗺 Mapa y técnicos cercanos', woTechsNear: 'Técnicos dentro de 25 mi', woNoTechs: 'No hay técnicos dentro de 25 millas de este sitio.', woUnassigned: 'Sin asignar — tómala moviéndola a Asignada.', woBy: 'publicada por', woDue: 'vence', st: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' },
+    tplTech: '📣 Escribirle a un técnico', tplPay: '💵 Oferta de pago', tplBrief: '📋 Brief del trabajo', tplDeposit: '🧾 Recordar depósito', tplReview: '⭐ Pedir reseña', tplCopied: 'Plantilla copiada — pégala en tu canal y envíala.', tplFailed: 'No se pudo armar esa plantilla', tplPayPrompt: 'Pago ofrecido $ (ej: 150)', relay: '📲 WhatsApp / SMS', relayFailed: 'Este no tiene link de mensaje',
+    offer: '📤 Ofrecer a técnicos', offerOne: 'Ofrecer', assign: 'Asignar', offerAll: 'Ofrecer a todos los técnicos cercanos', offersTitle: 'Ofertas', offersNone: 'Sin ofertas todavía.', offSt: { offered: 'ofrecida', confirmed: 'confirmada ✓', declined: 'rechazada', superseded: 'la tomó otro técnico', expired: 'expirada' }, payType: 'Pago', payApp: 'App / Stripe', payCash: 'Efectivo', payIn: 'Pago al técnico $', custIn: 'Cliente $', jobLinked: 'Trabajo', techLink: '📲 Link del técnico', trackLink: '📍 Link de tracking del cliente', linkCopied: 'Link copiado — mándalo por tu canal.', revokeTrack: 'Revocar link de tracking',
+    escBtn: '🚨 Mandárselo a Gabriel', escPrompt: '¿Por qué esto necesita a Gabriel? (una línea)', escSent: 'Enviado a Gabriel — él decide.', ledger: 'Tu libro de comisiones', ledAccrued: 'acumulado', ledApproved: 'aprobado', ledPaid: 'pagado', ledKept: 'se lo quedó la compañía (despachado por el bot)', noEntries: 'Todavía no hay comisiones.', myEsc: 'Tus casos enviados a Gabriel' }
+};
+function dispT125(){ return DISP125[menuLang()] || DISP125.en; }
+// ---------- v125 Part 3: one-tap templates + relay (client) ----------
+// The server renders every text (POST /api/dispatch/templates) — the
+// client only copies it into the clipboard (the v110/v120 copy
+// doctrine) or opens the relay deep link the server built (POST
+// /api/dispatch/relay). Nothing is ever sent from inside the app, and
+// Gabriel's personal number never appears: the business line rides
+// inside the server-built texts only.
+function dispS125(){ return (me && me.role === 'dispatcher') ? dispT125() : DISP125.en; }
+async function copyText125(text){
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) { try { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return !!ok; } catch (e2) { return false; } }
+}
+async function copyTemplate125(kind, ref, extra){
+  const S = dispS125();
+  try {
+    const body = Object.assign({ kind }, ref ? { ref } : {}, extra || {});
+    const d = await api('/api/dispatch/templates', { method: 'POST', body: JSON.stringify(body) });
+    const ok = await copyText125(d.text || '');
+    alert(ok ? S.tplCopied : S.tplFailed);
+  } catch (e) { alert(S.tplFailed + ': ' + e.message); }
+}
+function payOfferTpl125(ref){
+  const amt = prompt(dispS125().tplPayPrompt);
+  if (amt == null || String(amt).trim() === '') return;
+  copyTemplate125('pay_offer', ref || '', { payOffer: Number(amt) });
+}
+async function openRelay125(kind, ref){
+  const S = dispS125();
+  try {
+    const d = await api('/api/dispatch/relay', { method: 'POST', body: JSON.stringify({ kind, ref }) });
+    const w = window.open(d.waUrl, '_blank');
+    if (!w) location.href = d.smsUrl; // popup blocked → SMS fallback
+  } catch (e) { alert(S.relayFailed + ': ' + e.message); }
+}
+function relayBtn125(kind, ref, S){ return '<button type="button" class="ghost" onclick="openRelay125(\'' + kind + '\',\'' + ref + '\')">' + S.relay + '</button>'; }
+// ---------- v125 Part 3 (F): commercial B2B intake (client) ----------
+// #sec-commercial on the storefront: a collapsible work-order form
+// for facility networks and property managers. It POSTs to
+// /api/requests with the commercial tag; the server stamps WO# + NTE
+// on the record, charges no estimate fee, and the submission
+// surfaces in the dispatch queue as a COMMERCIAL lead. EN|ES follow
+// the one app-wide toggle (paintCommercial125 rides applyMenuLang).
+const COMM125 = {
+  en: { title: '🏢 For facilities & property teams', sub: 'Send us a work order — it lands straight in our dispatch queue, tagged with your WO# and authorized NTE.', toggle: 'Submit Commercial Work Order', network: 'Company / network', name: 'Contact name', email: 'Contact email', wo: 'Work order #', nte: 'Authorized NTE $', addr: 'Site address', city: 'City', desc: 'Description of the work', send: 'Send work order', sent: '✅ Received — our dispatch team has it.', need: 'Contact name, a valid email and the site address are required.', failed: 'Could not send — try again.' },
+  es: { title: '🏢 Para facilities y administradores', sub: 'Mándanos una orden de trabajo — cae directo en nuestra cola de despacho, marcada con tu WO# y el NTE autorizado.', toggle: 'Enviar orden de trabajo comercial', network: 'Compañía / red', name: 'Nombre de contacto', email: 'Email de contacto', wo: 'Orden de trabajo #', nte: 'NTE autorizado $', addr: 'Dirección del sitio', city: 'Ciudad', desc: 'Descripción del trabajo', send: 'Enviar orden de trabajo', sent: '✅ Recibida — nuestro equipo de despacho ya la tiene.', need: 'Se requiere nombre de contacto, un email válido y la dirección del sitio.', failed: 'No se pudo enviar — inténtalo de nuevo.' }
+};
+function paintCommercial125(){
+  const S = COMM125[menuLang()] || COMM125.en;
+  const set = function (id, txt) { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  set('commTitle125', S.title); set('commSub125', S.sub); set('commToggle125', S.toggle);
+  set('commNetLbl125', S.network); set('commNameLbl125', S.name); set('commEmailLbl125', S.email); set('commWoLbl125', S.wo); set('commNteLbl125', S.nte); set('commAddrLbl125', S.addr); set('commCityLbl125', S.city); set('commDescLbl125', S.desc);
+  const btn = document.getElementById('commSubmit125'); if (btn) btn.textContent = S.send;
+}
+async function submitCommercial125(){
+  const S = COMM125[menuLang()] || COMM125.en;
+  const g = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const msg = document.getElementById('commMsg125');
+  const body = { customerName: g('commName'), customerEmail: g('commEmail'), address: g('commAddr'), city: g('commCity'), description: g('commDesc'), service: '', estimateType: 'inperson', lang: menuLang(), commercial: { network: g('commNetwork'), workOrderNo: g('commWo'), nte: Number(g('commNte')) || 0 } };
+  if (!body.customerName || !/.+@.+\..+/.test(body.customerEmail) || !body.address) { if (msg) msg.textContent = '⚠️ ' + S.need; return; }
+  try {
+    await api('/api/requests', { method: 'POST', body: JSON.stringify(body) });
+    if (msg) msg.textContent = S.sent;
+    ['commName', 'commEmail', 'commWo', 'commNte', 'commAddr', 'commCity', 'commDesc'].forEach(function (id) { const el = document.getElementById(id); if (el) el.value = ''; });
+  } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || S.failed); }
+}
+function tplBtn125(kind, ref, label){ return '<button type="button" class="ghost" onclick="copyTemplate125(\'' + kind + '\',\'' + ref + '\')">' + label + '</button>'; }
+function dispRowBtns125(r, S){
+  let h = '';
+  if (r.kind === 'cart') h += tplBtn125('deposit_nudge', r.ref, S.tplDeposit) + ' ' + relayBtn125('cart', r.ref, S);
+  else if (r.kind === 'order') { h += relayBtn125('order', r.ref, S); if (r.status === 'paid') h += ' ' + tplBtn125('review_ask', r.ref, S.tplReview); h += ' <button type="button" class="ghost" onclick="offerOrder125(\'' + r.ref + '\')">' + S.offer + '</button>'; }
+  else if (r.kind === 'lead') h += relayBtn125(r.commercial ? 'order' : 'lead', r.ref, S);
+  else if (r.kind === 'job') h += relayBtn125('job', r.ref, S);
+  h += ' <button type="button" class="ghost" onclick="escalate125(\'' + r.kind + '\',\'' + r.ref + '\')">' + S.escBtn + '</button>';
+  return h ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + h + '</div>' : '';
+}
+function setDispLang125(l){ setMenuLang(l); if (me && me.role === 'dispatcher') loadDispatch125(); }
+// Shared attachment plumbing (Part 1.5): photos ride the app's existing
+// resize-to-data-URL helper; documents go as raw data URLs. The server
+// validates mime + size and is the real gate — this is just transport.
+function readFilesAsData125(input, cb) {
+  const files = Array.prototype.slice.call((input && input.files) || []);
+  if (!files.length) return cb([]);
+  const out = []; let left = files.length;
+  files.forEach(function(f) {
+    const done = function(durl) { if (durl) out.push({ name: f.name, dataUrl: durl }); if (--left === 0) cb(out); };
+    if (/^image\//.test(f.type)) { fileToDataUrl(f).then(done).catch(function() { done(null); }); }
+    else { const r = new FileReader(); r.onload = function() { done(String(r.result || '')); }; r.onerror = function() { done(null); }; r.readAsDataURL(f); }
+  });
+}
+function dispAttHtml125(a) {
+  const kb = Math.max(1, Math.round((a.size || 0) / 1024));
+  if (String(a.mime || '').indexOf('image/') === 0) return '<div style="margin-top:6px"><a href="' + a.url + '" target="_blank" rel="noopener"><img src="' + a.url + '" alt="' + escHtml(a.name) + '" style="max-width:220px;border-radius:10px;display:block"></a><span class="mut">📎 ' + escHtml(a.name) + ' · ' + kb + ' KB</span></div>';
+  return '<div style="margin-top:6px"><a href="' + a.url + '" download="' + escHtml(a.name) + '">📎 ' + escHtml(a.name) + '</a> <span class="mut">' + kb + ' KB</span></div>';
+}
+function dispThreadHtml125(msgs, S, mkAttBtn) {
+  if (!msgs.length) return '<div class="empty"><p class="mut">' + S.threadEmpty + '</p></div>';
+  return msgs.map(function(m) {
+    const mine = (me && m.from === (me.role === 'admin' ? 'admin' : 'dispatcher'));
+    const atts = (m.attachments || []).map(function(a) { return dispAttHtml125(a) + (mkAttBtn ? mkAttBtn(a) : ''); }).join('');
+    return '<div class="card" style="padding:8px 12px;margin-bottom:6px;' + (mine ? 'border-color:#2f7d4f' : '') + '"><span class="mut">' + escHtml(new Date(m.at).toLocaleString()) + '</span> — <b>' + escHtml(m.name || (m.from === 'admin' ? S.team : '')) + '</b>' + (m.text ? '<div style="margin-top:4px">' + escHtml(m.text) + '</div>' : '') + atts + '</div>';
+  }).join('');
+}
+async function loadDispatch125(){
+  const box = document.getElementById('dispatchQueue'); if (!box) return;
+  const S = dispT125();
+  const tt = document.getElementById('dispTitle'); if (tt) tt.textContent = S.title;
+  const qt = document.getElementById('dispQueueTitle'); if (qt) qt.textContent = S.queue;
+  const th = document.getElementById('dispThreadTitle'); if (th) th.textContent = S.thread;
+  const ts = document.getElementById('dispThreadSub'); if (ts) ts.textContent = S.threadSub;
+  const ta = document.getElementById('dispMsgText'); if (ta) ta.placeholder = S.ph;
+  const sb = document.getElementById('dispMsgSend'); if (sb) sb.textContent = S.send;
+  try {
+    const d = await api('/api/dispatch/home');
+    const hello = document.getElementById('dispHello');
+    if (hello) hello.textContent = S.hello.replace('{name}', (d.user && d.user.name) || '') + ' · ' + S.phase + ' · ' + S.comm.replace('{pct}', d.commissionPct);
+    const wt = document.getElementById('dispWoTitle'); if (wt) wt.textContent = S.woTitle;
+    const wn = document.getElementById('dispWoNewTitle'); if (wn) wn.textContent = S.woNew;
+    const wb = document.getElementById('woCreateBtn'); if (wb) wb.textContent = S.woPost;
+    const sec = d.sections || {};
+    const parts = [];
+    parts.push(dispQueueSection125(S.secLeads, sec.leads || [], S));
+    parts.push(dispQueueSection125(S.secCarts, sec.carts || [], S));
+    parts.push(dispQueueSection125(S.secOrders, sec.orders || [], S));
+    parts.push(dispQueueSection125(S.secToday, sec.today || [], S));
+    const any = (sec.leads || []).length + (sec.carts || []).length + (sec.orders || []).length + (sec.today || []).length;
+    box.innerHTML = any ? parts.join('') : '<div class="empty"><p><b>' + S.empty + '</b></p><p class="mut">' + S.emptySub + '</p></div>';
+  } catch (e) {
+    box.innerHTML = '<div class="empty" style="border-color:#e42535"><p class="mut">⚠️ ' + S.loadErr + '</p><button type="button" class="ghost" onclick="loadDispatch125()">↻</button></div>';
+  }
+  const eb = document.getElementById('dispEscThreadBtn'); if (eb) eb.textContent = S.escBtn;
+  loadDispatchWorkOrders125();
+  loadDispatchThread125();
+  loadDispatchLedger125();
+}
+// One queue section: a header + one compact card per row. Rows carry
+// ONLY the Phase A field set the server projected (name, zone, concept,
+// amount, status, age) — there is nothing else in the payload to show.
+function dispQueueSection125(title, rows, S) {
+  if (!rows.length) return '';
+  return '<h4 style="margin:14px 0 6px">' + escHtml(title) + ' (' + rows.length + ')</h4>' + rows.map(function(r) {
+    let line = '<b>' + escHtml(r.name || '') + '</b> <span class="mut">' + escHtml(r.zone || '') + '</span>';
+    if (r.concept) line += '<br>' + escHtml(r.concept);
+    const bits = [];
+    if (r.kind === 'cart') bits.push('$' + Number(r.amount || 0).toFixed(2) + ' ' + S.depositOf + ' $' + Number(r.total || 0).toFixed(2));
+    else if (r.amount) bits.push('$' + Number(r.amount).toFixed(2));
+    if (r.kind === 'job') bits.push(r.needs === 'balance' ? S.needsBalance : S.needsPhotos);
+    if (r.ageDays) bits.push(S.days.replace('{n}', r.ageDays));
+    if (bits.length) line += '<br><span class="mut">' + escHtml(bits.join(' · ')) + '</span>';
+    return '<div class="card" style="padding:8px 12px;margin-bottom:6px">' + line + dispRowBtns125(r, S) + '</div>';
+  }).join('');
+}
+async function loadDispatchThread125(){
+  const el = document.getElementById('dispatchThread'); if (!el) return;
+  const S = dispT125();
+  const mkBtn = function(a) { return '<div style="margin-top:4px"><button type="button" class="ghost" onclick="woUseAttachment125(\'dispatch\',\'' + a.id + '\',\'' + escHtml(String(a.name || '').replace(/'/g, '')) + '\')">' + S.woUseFile + '</button></div>'; };
+  try { const d = await api('/api/dispatch/thread'); el.innerHTML = dispThreadHtml125(d.messages || [], S, mkBtn); }
+  catch (e) { el.innerHTML = '<div class="empty"><p class="mut">⚠️ ' + S.loadErr + '</p></div>'; }
+}
+// ---------- v125 DISPATCH (Part 2): active work orders ----------
+// The dispatcher's WO surface: his plate + the unassigned pool, the
+// filtered create form (the brief field set ONLY — the server rejects
+// any payload carrying contact channels / billing identifiers), status
+// moves, and the WO-scoped map (site pin + in-radius techs only).
+let woMaps125 = {};
+function woStatusOptions125(cur, S) {
+  return ['nueva', 'asignada', 'en_curso', 'hecha', 'cerrada'].map(function(st) { return '<option value="' + st + '"' + (st === cur ? ' selected' : '') + '>' + (S.st[st] || st) + '</option>'; }).join('');
+}
+function woCardHtml125(wo, S, side) {
+  let x = '<div class="card" style="padding:10px 12px;margin-bottom:8px">';
+  x += '<b>' + escHtml(wo.title) + '</b> <span class="mut">' + escHtml(wo.city || '') + (wo.dueDate ? ' · ' + S.woDue + ' ' + escHtml(wo.dueDate) : '') + '</span>';
+  if (wo.name) x += '<br>' + escHtml(wo.name) + (wo.sourceLabel ? ' <span class="mut">(' + escHtml(wo.sourceLabel) + ')</span>' : '');
+  if (wo.scope) x += '<br><span class="mut">' + escHtml(wo.scope) + '</span>';
+  if (wo.address) x += '<br>📍 ' + escHtml(wo.address);
+  if (wo.onsiteContact) x += '<br><span class="mut">On-site: ' + escHtml(wo.onsiteContact) + '</span>';
+  if (wo.instructions) x += '<br><span class="mut">📸 ' + escHtml(wo.instructions) + '</span>';
+  if (wo.attachment) x += '<div style="margin-top:6px"><a href="' + wo.attachment.url + '" target="_blank" rel="noopener">📎 ' + escHtml(wo.attachment.name) + '</a></div>';
+  x += '<br><span class="mut">' + S.woBy + ' ' + escHtml(wo.createdByName || '') + '</span>';
+  if (!wo.dispatcherId) x += '<br><span class="mut">' + S.woUnassigned + '</span>';
+  if (!wo.offerable) x += '<br>' + S.woNoCoords;
+  x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px"><select id="wost-' + side + '-' + wo.id + '" onchange="setWoStatus125(\'' + side + '\',\'' + wo.id + '\')">' + woStatusOptions125(wo.status, S) + '</select>'
+    + '<button type="button" class="ghost" onclick="toggleWoMap125(\'' + side + '\',\'' + wo.id + '\')">' + S.woMapBtn + '</button></div>';
+  // v125 Part 3: the one-tap templates on every WO card (both rooms).
+  // A work order NEVER holds a phone, so the relay button exists only
+  // where a linked order gives the server something to resolve —
+  // pubWorkOrder exposes linkedRequestId to Gabriel's side only.
+  x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'
+    + tplBtn125('tech_outreach', wo.id, S.tplTech)
+    + '<button type="button" class="ghost" onclick="payOfferTpl125(\'' + wo.id + '\')">' + S.tplPay + '</button>'
+    + tplBtn125('sub_brief', wo.id, S.tplBrief)
+    + (wo.linkedRequestId ? ' ' + relayBtn125('wo', wo.id, S) : '')
+    + '</div>';
+  // v125 Part 4: the payment marker, the offer book / assignment panel
+  // and — once a tech has confirmed — Gabriel's two links (tech deep
+  // link + customer live-tracking link). Part 6: the dispatcher's
+  // one-tap escalation lives on his side of the card only.
+  x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><span class="mut">' + S.payType + ':</span><select id="wopt-' + side + '-' + wo.id + '" onchange="setWoPayType125(\'' + side + '\',\'' + wo.id + '\')"><option value="app"' + (wo.paymentType !== 'cash' ? ' selected' : '') + '>' + S.payApp + '</option><option value="cash"' + (wo.paymentType === 'cash' ? ' selected' : '') + '>' + S.payCash + '</option></select></div>';
+  x += '<div id="wooff-' + side + '-' + wo.id + '" style="margin-top:6px">' + woOffersHtml125(wo, S, side) + '</div>';
+  if (side === 'dispatch') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="escalate125(\'wo\',\'' + wo.id + '\')">' + S.escBtn + '</button></div>';
+  x += '<div id="womap-' + side + '-' + wo.id + '" style="display:none;margin-top:8px"></div>';
+  return x + '</div>';
+}
+function woOffersHtml125(wo, S, side){
+  let x = '';
+  const offs = wo.offers || [];
+  if (offs.length) x += '<div class="mut" style="margin-bottom:4px"><b>' + S.offersTitle + ':</b> ' + offs.map(function(o){ return escHtml(o.workerName) + ' — ' + ((S.offSt || {})[o.status] || o.status) + (o.payOffer ? ' · $' + Number(o.payOffer).toFixed(2) : ''); }).join(' · ') + '</div>';
+  if (wo.linkedJobId) {
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="pill">' + S.jobLinked + ' ' + escHtml(wo.linkedJobId) + '</span>'
+      + '<button type="button" class="ghost" onclick="jobLink125(\'tech\',\'' + wo.linkedJobId + '\',\'' + side + '\')">' + S.techLink + '</button>'
+      + '<button type="button" class="ghost" onclick="jobLink125(\'track\',\'' + wo.linkedJobId + '\',\'' + side + '\')">' + S.trackLink + '</button>'
+      + (side === 'admin' ? '<button type="button" class="ghost" onclick="revokeTrack125(\'' + wo.linkedJobId + '\')">' + S.revokeTrack + '</button>' : '')
+      + '</div>';
+  } else if (wo.offerable) {
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><input id="wooffpay-' + side + '-' + wo.id + '" type="number" min="0" step="1" placeholder="' + S.payIn + '" style="width:130px"><input id="wooffcust-' + side + '-' + wo.id + '" type="number" min="0" step="1" placeholder="' + S.custIn + '" style="width:120px"><button type="button" class="ghost" onclick="toggleWoOfferTechs125(\'' + side + '\',\'' + wo.id + '\')">' + S.offer + '</button></div><div id="woofftechs-' + side + '-' + wo.id + '" style="display:none;margin-top:6px"></div>';
+  }
+  return x;
+}
+async function toggleWoOfferTechs125(side, woId){
+  const box = document.getElementById('woofftechs-' + side + '-' + woId); if (!box) return;
+  if (box.style.display !== 'none') { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = 'block';
+  const S = side === 'admin' ? DISP125.en : dispT125();
+  try {
+    const d = await api((side === 'admin' ? '/api/admin/work-orders/' : '/api/dispatch/work-orders/') + woId + '/map');
+    const m = d.map || {};
+    if (!m.techs || !m.techs.length) { box.innerHTML = '<p class="mut">' + S.woNoTechs + '</p>'; return; }
+    box.innerHTML = '<button type="button" class="black" onclick="offerWo125(\'' + side + '\',\'' + woId + '\',\'\')">' + S.offerAll + '</button>'
+      + m.techs.map(function(t){ return '<div style="display:flex;gap:6px;align-items:center;margin-top:5px"><span style="flex:1">🔨 <b>' + escHtml(t.name) + '</b> · ' + t.miles + ' mi</span><button type="button" class="ghost" onclick="offerWo125(\'' + side + '\',\'' + woId + '\',\'' + t.id + '\')">' + S.offerOne + '</button><button type="button" class="ghost" onclick="assignWo125(\'' + side + '\',\'' + woId + '\',\'' + t.id + '\')">' + S.assign + '</button></div>'; }).join('');
+  } catch (e) { box.innerHTML = '<p class="mut">⚠️ ' + (e.message || 'failed') + '</p>'; }
+}
+function woOfferBody125(side, woId){
+  const pay = Number(((document.getElementById('wooffpay-' + side + '-' + woId) || {}).value) || '');
+  const cust = Number(((document.getElementById('wooffcust-' + side + '-' + woId) || {}).value) || '');
+  const b = {}; if (pay > 0) b.payOffer = pay; if (cust > 0) b.customerPrice = cust; return b;
+}
+async function offerWo125(side, woId, workerId){
+  try { const b = woOfferBody125(side, woId); if (workerId) b.workerIds = [workerId]; await api((side === 'admin' ? '/api/admin/work-orders/' : '/api/dispatch/work-orders/') + woId + '/offer', { method: 'POST', body: JSON.stringify(b) }); }
+  catch (e) { alert(e.message || 'failed'); }
+  if (side === 'admin') loadAdminWorkOrders125(); else loadDispatchWorkOrders125();
+}
+async function assignWo125(side, woId, workerId){
+  if (!confirm('Assign this job to the tech now? He gets it immediately.')) return;
+  try { const b = woOfferBody125(side, woId); b.workerId = workerId; await api((side === 'admin' ? '/api/admin/work-orders/' : '/api/dispatch/work-orders/') + woId + '/assign', { method: 'POST', body: JSON.stringify(b) }); }
+  catch (e) { alert(e.message || 'failed'); }
+  if (side === 'admin') loadAdminWorkOrders125(); else loadDispatchWorkOrders125();
+}
+async function setWoPayType125(side, woId){
+  const sel = document.getElementById('wopt-' + side + '-' + woId); if (!sel) return;
+  try { await api((side === 'admin' ? '/api/admin/work-orders/' : '/api/dispatch/work-orders/') + woId, { method: 'PATCH', body: JSON.stringify({ paymentType: sel.value }) }); }
+  catch (e) { alert(e.message || 'failed'); }
+  if (side === 'admin') loadAdminWorkOrders125(); else loadDispatchWorkOrders125();
+}
+async function offerOrder125(ref){
+  const S = dispS125();
+  const amt = prompt(S.payIn);
+  if (amt == null) return;
+  const body = {}; if (Number(amt) > 0) body.payOffer = Number(amt);
+  try { await api('/api/dispatch/orders/' + ref + '/offer', { method: 'POST', body: JSON.stringify(body) }); alert('✅'); loadDispatch125(); }
+  catch (e) { alert(e.message || 'failed'); }
+}
+async function jobLink125(kind, jobId, side){
+  const S = dispS125();
+  try {
+    const d = side === 'admin' ? await api('/api/admin/jobs/' + jobId + '/' + (kind === 'tech' ? 'tech-link' : 'track-link'), { method: 'POST', body: '{}' }) : await api('/api/dispatch/' + (kind === 'tech' ? 'tech-link' : 'track-link'), { method: 'POST', body: JSON.stringify({ jobId }) });
+    const ok = await copyText125(d.url || '');
+    alert(ok ? S.linkCopied : (d.url || ''));
+  } catch (e) { alert(e.message || 'failed'); }
+}
+async function revokeTrack125(jobId){
+  if (!confirm('Revoke the customer tracking link for this job? The old link stops working.')) return;
+  try { await api('/api/admin/jobs/' + jobId + '/revoke-track-link', { method: 'POST', body: '{}' }); alert('Revoked'); } catch (e) { alert(e.message || 'failed'); }
+}
+// ---------- v125 Part 6 (client): "Send it to Gabriel" + the books ----------
+// One tap on any dispatcher surface escalates the case; the server
+// attaches the context (what it is, the queue/WO facts, his note) and
+// Gabriel decides — the copy here says exactly that.
+async function escalate125(kind, ref){
+  const S = dispS125();
+  const note = prompt(S.escPrompt);
+  if (note == null) return;
+  try { await api('/api/dispatch/escalate', { method: 'POST', body: JSON.stringify({ kind, ref, note }) }); alert(S.escSent); if (me && me.role === 'dispatcher') loadDispatch125(); }
+  catch (e) { alert(e.message || 'failed'); }
+}
+async function loadDispatchLedger125(){
+  const el = document.getElementById('dispatchLedger'); if (!el || !me || me.role !== 'dispatcher') return;
+  const S = dispT125();
+  const lt = document.getElementById('dispLedgerTitle'); if (lt) lt.textContent = S.ledger;
+  try {
+    const d = await api('/api/dispatch/ledger');
+    const t = d.totals || {};
+    let x = '<div class="card"><div style="display:flex;gap:14px;flex-wrap:wrap"><span>⏳ <b>$' + Number(t.accrued || 0).toFixed(2) + '</b> ' + S.ledAccrued + '</span><span>✅ <b>$' + Number(t.approved || 0).toFixed(2) + '</b> ' + S.ledApproved + '</span><span>💵 <b>$' + Number(t.paid || 0).toFixed(2) + '</b> ' + S.ledPaid + '</span>' + (t.companyKept ? '<span class="mut">🤖 $' + Number(t.companyKept).toFixed(2) + ' ' + S.ledKept + '</span>' : '') + '</div>';
+    const es = d.entries || [];
+    x += es.length ? es.slice(0, 20).map(function(e){ return '<div style="padding:5px 0;border-bottom:1px dashed #333"><span class="mut">' + escHtml(String(e.at || '').slice(0, 10)) + '</span> · ' + escHtml(e.jobId) + ' · ' + (e.status === 'company_kept' ? '<span class="mut">' + escHtml(e.note || '') + '</span>' : '$' + Number(e.amount).toFixed(2) + ' <span class="mut">(' + e.pct + '% of $' + Number(e.charged).toFixed(2) + ' · ' + e.status + ')</span>') + '</div>'; }).join('') : '<p class="mut">' + S.noEntries + '</p>';
+    el.innerHTML = x + '</div>';
+  } catch (e) { el.innerHTML = ''; }
+  loadDispatchEscalations125();
+}
+async function loadDispatchEscalations125(){
+  const el = document.getElementById('dispatchEscalations'); if (!el) return;
+  const S = dispT125();
+  try {
+    const d = await api('/api/dispatch/escalations');
+    const list = d.escalations || [];
+    if (!list.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<h3>' + S.myEsc + '</h3>' + list.slice(0, 10).map(function(e){ return '<div class="card" style="padding:8px 12px;margin-bottom:6px"><b>' + escHtml(e.title) + '</b> <span class="pill">' + escHtml(e.status) + '</span>' + (e.note ? '<br><span class="mut">' + escHtml(e.note) + '</span>' : '') + '</div>'; }).join('');
+  } catch (e) { el.innerHTML = ''; }
+}
+async function loadAdminDispatchLedger125(){
+  const el = document.getElementById('adminDispatchLedger'); if (!el) return;
+  try {
+    const d = await api('/api/admin/dispatch-ledger');
+    let x = '<div class="card"><b>💰 Dispatcher commissions (v125)</b> <span class="mut">' + d.pct + '% · accrues only on completed + paid-in-full jobs that dispatcher dispatched · $0 on $75 flats · bot-dispatched jobs keep the % in the company · approving is yours; the payout itself stays manual (USDC).</span>';
+    const groups = d.byDispatcher || [];
+    x += groups.length ? groups.map(function(g){ const t = g.totals || {}; return '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0;border-bottom:1px dashed #333"><span style="flex:1"><b>' + escHtml(g.name || g.dispatcherId) + '</b> <span class="mut">' + escHtml(g.kind) + '</span><br><span class="mut">accrued $' + Number(t.accrued || 0).toFixed(2) + ' · approved $' + Number(t.approved || 0).toFixed(2) + ' · paid $' + Number(t.paid || 0).toFixed(2) + (t.companyKept ? ' · company kept $' + Number(t.companyKept).toFixed(2) : '') + '</span></span>' + (g.kind === 'dispatcher' && t.accrued > 0 ? '<button type="button" class="ghost" onclick="approveWeek125(\'' + g.dispatcherId + '\')">Approve $' + Number(t.accrued).toFixed(2) + '</button>' : '') + '</div>'; }).join('') : '<p class="mut">No commission activity yet.</p>';
+    const payouts = d.payouts || [];
+    if (payouts.length) x += payouts.map(function(po){ return '<div style="padding:5px 0;border-bottom:1px dashed #333"><span class="mut">' + escHtml(String(po.approvedAt || '').slice(0, 10)) + '</span> · Payout <b>$' + Number(po.amount).toFixed(2) + '</b> → ' + escHtml(po.dispatcherName || '') + ' · ' + escHtml(po.status) + (po.status === 'approved' ? ' <button type="button" class="ghost" onclick="payoutPaid125(\'' + po.id + '\')">Mark paid (USDC sent)</button>' : '') + '</div>'; }).join('');
+    el.innerHTML = x + '</div>';
+  } catch (e) {}
+  loadAdminEscalations125();
+}
+async function approveWeek125(dispatcherId){ try { await api('/api/admin/dispatch-ledger/approve', { method: 'POST', body: JSON.stringify({ dispatcherId }) }); } catch (e) { alert(e.message || 'failed'); } loadAdminDispatchLedger125(); }
+async function payoutPaid125(payoutId){ try { await api('/api/admin/dispatch-ledger/payouts/' + payoutId + '/paid', { method: 'POST', body: '{}' }); } catch (e) { alert(e.message || 'failed'); } loadAdminDispatchLedger125(); }
+async function loadAdminEscalations125(){
+  const el = document.getElementById('adminDispatchEscalations'); if (!el) return;
+  try {
+    const d = await api('/api/admin/dispatch-escalations');
+    const list = d.escalations || [];
+    if (!list.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="card" style="border-color:#e42535"><b>🚨 Cases sent to Gabriel (v125)</b>' + list.map(function(e){ return '<div style="padding:7px 0;border-bottom:1px dashed #333"><b>' + escHtml(e.title) + '</b> <span class="pill">' + escHtml(e.status) + '</span><br><span class="mut">From ' + escHtml(e.fromName || '') + ' · ' + escHtml(e.context || '') + '</span>' + (e.note ? '<br>&ldquo;' + escHtml(e.note) + '&rdquo;' : '') + (e.status === 'open' ? '<div style="margin-top:4px"><button type="button" class="ghost" onclick="resolveEsc125(\'' + e.id + '\')">Mark resolved</button></div>' : '') + '</div>'; }).join('') + '</div>';
+  } catch (e) {}
+}
+async function resolveEsc125(idv){ try { await api('/api/admin/dispatch-escalations/' + idv, { method: 'PATCH', body: JSON.stringify({ status: 'resolved' }) }); } catch (e) { alert(e.message || 'failed'); } loadAdminEscalations125(); }
+// ---------- v125 Part 4 (client): the tech's offers + the tech link ----------
+// A dispatch offer lands in the tech's own zone (GET /api/me/job-offers)
+// — city + scope + HIS pay, never the site address (that unlocks on the
+// job when he confirms). First tech to confirm gets the job.
+async function loadWorkerOffers125(){
+  const list = document.getElementById('jobList'); if (!list) return;
+  let el = document.getElementById('workerOffers');
+  if (!el) { el = document.createElement('div'); el.id = 'workerOffers'; list.parentNode.insertBefore(el, list); }
+  try {
+    const d = await api('/api/me/job-offers');
+    const offs = d.offers || [];
+    if (!offs.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<h3>📤 Job offers for you — first tech to confirm gets the job</h3>' + offs.map(function(o){ return '<div class="card" style="border-color:#e42535"><b>' + escHtml(o.title || 'Job') + '</b> <span class="mut">' + escHtml(o.city || '') + '</span>' + (o.scope ? '<br>' + escHtml(o.scope) : '') + '<br>' + WT('payOffer') + ' <span class="st">$' + Number(o.payOffer || 0).toFixed(2) + '</span><div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="black" onclick="confirmOffer125(\'' + o.id + '\')">✓ Confirm — this job is mine</button><button type="button" class="ghost" onclick="declineOffer125(\'' + o.id + '\')">Decline</button></div></div>'; }).join('');
+  } catch (e) { el.innerHTML = ''; }
+}
+async function confirmOffer125(idv){ try { await api('/api/me/job-offers/' + idv + '/confirm', { method: 'POST', body: '{}' }); } catch (e) { alert(e.message || 'failed'); } loadJobs(); }
+async function declineOffer125(idv){ try { await api('/api/me/job-offers/' + idv + '/decline', { method: 'POST', body: '{}' }); } catch (e) { alert(e.message || 'failed'); } loadWorkerOffers125(); }
+// The TECH LINK (Gabriel's design): the link is just the app + #wjob=.
+// If the tech is not signed in yet, routeNotifHash stashes the job id
+// and this opener lands him on the job the moment his worker session
+// exists — the sign-in itself stays the normal door.
+function openPendingWjob125(){
+  let idv = ''; try { idv = sessionStorage.getItem('ghsPendingWjob') || ''; } catch (e) {}
+  if (!idv) return;
+  var tries = 0;
+  var iv = setInterval(function(){
+    if (me && me.role === 'worker') { clearInterval(iv); try { sessionStorage.removeItem('ghsPendingWjob'); } catch (e) {} try { openJobDetail(idv); } catch (e) {} }
+    else if (++tries > 120) { clearInterval(iv); }
+  }, 500);
+}
+async function loadDispatchWorkOrders125(){
+  const el = document.getElementById('dispatchWorkOrders'); if (!el) return;
+  const S = dispT125();
+  try {
+    const d = await api('/api/dispatch/work-orders');
+    const list = d.workOrders || [];
+    el.innerHTML = list.length ? list.map(function(wo) { return woCardHtml125(wo, S, 'dispatch'); }).join('') : '<div class="empty"><p class="mut">' + S.woEmpty + '</p></div>';
+  } catch (e) { el.innerHTML = '<div class="empty"><p class="mut">⚠️ ' + S.loadErr + '</p></div>'; }
+}
+async function setWoStatus125(side, woId){
+  const sel = document.getElementById('wost-' + side + '-' + woId); if (!sel) return;
+  try {
+    await api((side === 'admin' ? '/api/admin/work-orders/' : '/api/dispatch/work-orders/') + woId, { method: 'PATCH', body: JSON.stringify({ status: sel.value }) });
+    if (side === 'admin') loadAdminWorkOrders125(); else loadDispatchWorkOrders125();
+  } catch (e) { alert(e.message || 'failed'); if (side === 'admin') loadAdminWorkOrders125(); else loadDispatchWorkOrders125(); }
+}
+// The channel's "work order from this file" tap: the attachment id
+// rides the create form (hidden field) and the file name shows on the
+// form, so the create itself stays one explicit submit.
+function woUseAttachment125(side, attId, attName, dispatcherId) {
+  if (side === 'admin') {
+    const h = document.getElementById('awoAttId'); if (h) h.value = attId;
+    const line = document.getElementById('awoAttLine'); if (line) { line.style.display = ''; line.textContent = '📎 ' + attName; }
+    const sel = document.getElementById('awoDispatcher'); if (sel && dispatcherId) sel.value = dispatcherId;
+    const t = document.getElementById('awoTitle'); if (t) t.focus();
+  } else {
+    const h = document.getElementById('woAttId'); if (h) h.value = attId;
+    const line = document.getElementById('woAttLine'); if (line) { line.style.display = ''; line.textContent = '📎 ' + attName; }
+    const t = document.getElementById('woTitle'); if (t) t.focus();
+  }
+}
+function woFormValues125(pfx) {
+  const g = function(id) { const el = document.getElementById(pfx + id); return el ? el.value.trim() : ''; };
+  return { title: g('Title'), name: g('Name'), sourceLabel: g('Source'), scope: g('Scope'), city: g('City'), address: g('Address'), onsiteContact: g('Onsite'), instructions: g('Instr'), dueDate: g('Due'), paymentType: g('PayType') || 'app', attachmentId: g('AttId') || undefined };
+}
+async function createDispatchWo125(){
+  const msg = document.getElementById('woCreateMsg');
+  try {
+    await api('/api/dispatch/work-orders', { method: 'POST', body: JSON.stringify(woFormValues125('wo')) });
+    if (msg) msg.textContent = '✅';
+    ['woTitle', 'woName', 'woSource', 'woScope', 'woCity', 'woAddress', 'woOnsite', 'woInstr', 'woDue', 'woAttId'].forEach(function(i) { const el = document.getElementById(i); if (el) el.value = ''; });
+    const line = document.getElementById('woAttLine'); if (line) line.style.display = 'none';
+    loadDispatchWorkOrders125();
+  } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
+}
+// The WO map: Leaflet like every map in the app (lazy-loaded, same
+// tile layer + pins). The payload is WO-scoped — site pin + ONLY the
+// in-radius techs — and the text list under the map carries the same
+// name / distance / trade rows, so the info survives a tile failure.
+async function toggleWoMap125(side, woId){
+  const box = document.getElementById('womap-' + side + '-' + woId); if (!box) return;
+  if (box.style.display !== 'none') { box.style.display = 'none'; box.innerHTML = ''; delete woMaps125[side + '-' + woId]; return; }
+  box.style.display = 'block';
+  const S = side === 'admin' ? DISP125.en : dispT125();
+  try {
+    const d = await api((side === 'admin' ? '/api/admin/work-orders/' : '/api/dispatch/work-orders/') + woId + '/map');
+    const m = d.map || {};
+    let x = '';
+    if (!m.offerable || !m.site) x += '<p class="mut">' + S.woNoCoords + '</p>';
+    else {
+      x += '<div id="womapbox-' + side + '-' + woId + '" style="height:240px;border-radius:12px;overflow:hidden;background:#17171b"></div>';
+      x += '<p class="mut" style="margin:6px 0 0"><b>' + S.woTechsNear + ':</b></p>';
+      x += m.techs.length ? m.techs.map(function(t) { return '<div>🔨 <b>' + escHtml(t.name) + '</b> · ' + t.miles + ' mi' + (t.trade ? ' · ' + escHtml(t.trade) : '') + '</div>'; }).join('') : '<p class="mut">' + S.woNoTechs + '</p>';
+      if (side === 'admin' && m.unmeasuredTechs) x += '<p class="mut">' + m.unmeasuredTechs + ' tech(s) with no measurable base — not offered (distance unknown).</p>';
+    }
+    box.innerHTML = x;
+    if (m.site) {
+      const render = function() {
+        const el = document.getElementById('womapbox-' + side + '-' + woId); if (!el || !(window.L && L.map)) return;
+        try {
+          const map = L.map(el); ghsTileLayer().addTo(map);
+          const pts = [[m.site.lat, m.site.lng]];
+          L.marker([m.site.lat, m.site.lng], { icon: pinIcon('🏠') }).addTo(map);
+          (m.techs || []).forEach(function(t) { L.marker([t.lat, t.lng], { icon: hammerPinIcon() }).addTo(map).bindPopup(escHtml(t.name) + ' · ' + t.miles + ' mi'); pts.push([t.lat, t.lng]); });
+          if (pts.length > 1) map.fitBounds(pts, { padding: [28, 28] }); else map.setView(pts[0], 12);
+          woMaps125[side + '-' + woId] = map;
+          try { map.invalidateSize(); } catch (e) {}
+          setTimeout(function() { try { map.invalidateSize(); } catch (e) {} }, 400);
+        } catch (e) {}
+      };
+      if (window.L && L.map) render(); else ensureLeaflet().then(function(ok) { if (ok) render(); });
+    }
+  } catch (e) { box.innerHTML = '<p class="mut">⚠️ ' + (e.message || 'failed') + '</p>'; }
+}
+async function sendDispMsg125(){
+  const ta = document.getElementById('dispMsgText'); const fi = document.getElementById('dispMsgFiles'); const msg = document.getElementById('dispMsgMsg');
+  const text = ((ta && ta.value) || '').trim();
+  readFilesAsData125(fi, async function(atts) {
+    try {
+      await api('/api/dispatch/thread/messages', { method: 'POST', body: JSON.stringify({ text, attachments: atts }) });
+      if (ta) ta.value = ''; if (fi) fi.value = ''; if (msg) msg.textContent = '✅';
+      loadDispatchThread125();
+    } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
+  });
+}
+// ---------- v125 ADMIN: dispatchers (Part 1) ----------
+// Gabriel's controls: create the account, disable/reactivate it (access
+// dies on the spot — the server invalidates the sessions), and the
+// commission % (stored server-side; default 5 until Gabriel sets his).
+async function loadAdminDispatchers125(){
+  const el = document.getElementById('adminDispatchers'); if (!el) return;
+  try {
+    const d = await api('/api/admin/dispatchers');
+    const list = d.dispatchers || [];
+    let x = '<div class="card"><b>🧭 Dispatcher accounts</b><br><span class="mut">A dispatcher sees ONLY his dispatch screen — never Stripe, payments, business totals or the master tech map. Disabling an account kills its access immediately. New dispatchers start in Phase A (follow-ups).</span>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center"><label style="margin:0">Commission % <input id="dispCommPct" type="number" min="0" max="100" step="0.5" style="width:90px;display:inline-block" value="' + escHtml(String(d.commissionPct)) + '"></label><button type="button" class="ghost" onclick="saveDispComm125()">Save %</button><span id="dispCommSaved" class="mut"></span></div>';
+    x += list.length ? list.map(function(u){ return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #333"><span><b>' + escHtml(u.name) + '</b> <span class="mut">' + escHtml(u.email) + ' · Phase ' + escHtml(u.phase || 'A') + ' · ' + (u.status === 'active' ? '✅ active' : '⛔ disabled') + '</span></span><span style="white-space:nowrap"><button type="button" class="ghost" onclick="toggleDispThread125(\'' + u.id + '\')">💬 Files &amp; messages</button> <button type="button" class="ghost" onclick="toggleDispatcher125(\'' + u.id + '\',\'' + (u.status === 'active' ? 'disabled' : 'active') + '\')">' + (u.status === 'active' ? 'Disable' : 'Reactivate') + '</button></span></div><div id="dispThreadPanel-' + u.id + '" style="display:none"></div>'; }).join('') : '<p class="mut">No dispatcher accounts yet.</p>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><input id="dispNewName" placeholder="Name" style="flex:1;min-width:130px"><input id="dispNewEmail" placeholder="Email" style="flex:1;min-width:170px"><input id="dispNewPw" placeholder="First password (optional)" style="flex:1;min-width:150px"><button type="button" class="black" onclick="createDispatcher125()">Create dispatcher</button></div><p class="mut" id="dispNewMsg"></p></div>';
+    el.innerHTML = x;
+  } catch (e) {}
+}
+async function createDispatcher125(){
+  const name = ((document.getElementById('dispNewName') || {}).value || '').trim();
+  const email = ((document.getElementById('dispNewEmail') || {}).value || '').trim();
+  const password = (document.getElementById('dispNewPw') || {}).value || '';
+  try {
+    const body = { name, email };
+    if (password) body.password = password;
+    const d = await api('/api/admin/dispatchers', { method: 'POST', body: JSON.stringify(body) });
+    await loadAdminDispatchers125();
+    const msg = document.getElementById('dispNewMsg');
+    if (msg) msg.textContent = '✅ Dispatcher created.' + (d.tempPassword ? ' Temporary password (shown once — pass it to him): ' + d.tempPassword : '');
+  } catch (e) { const msg = document.getElementById('dispNewMsg'); if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
+}
+async function toggleDispatcher125(idv, status){
+  try { await api('/api/admin/dispatchers/' + idv, { method: 'PATCH', body: JSON.stringify({ status }) }); loadAdminDispatchers125(); } catch (e) {}
+}
+// ---------- v125 ADMIN: the direct channel (Part 1.5) ----------
+// Gabriel's side of the thread: send work orders / PDFs / photos to ONE
+// dispatcher and read his replies. The panel is per-dispatcher; the
+// server keeps each thread sealed to its owner.
+async function toggleDispThread125(idv){
+  const panel = document.getElementById('dispThreadPanel-' + idv); if (!panel) return;
+  if (panel.style.display !== 'none') { panel.style.display = 'none'; panel.innerHTML = ''; return; }
+  panel.style.display = 'block';
+  panel.innerHTML = '<div style="padding:8px 0"><div id="dispThreadMsgs-' + idv + '"></div>'
+    + '<textarea id="dispThreadText-' + idv + '" rows="3" style="width:100%" placeholder="Message for the dispatcher — attach the work order, a PDF, photos…"></textarea>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input type="file" id="dispThreadFiles-' + idv + '" multiple style="flex:1;min-width:180px"><button type="button" class="black" onclick="sendAdminDispMsg125(\'' + idv + '\')">Send to dispatcher</button><span class="mut" id="dispThreadMsg-' + idv + '"></span></div></div>';
+  loadAdminDispThread125(idv);
+}
+async function loadAdminDispThread125(idv){
+  const el = document.getElementById('dispThreadMsgs-' + idv); if (!el) return;
+  const S = DISP125.en; // the admin panel speaks English (its standing convention)
+  const mkBtn = function(a) { return '<div style="margin-top:4px"><button type="button" class="ghost" onclick="woUseAttachment125(\'admin\',\'' + a.id + '\',\'' + escHtml(String(a.name || '').replace(/'/g, '')) + '\',\'' + idv + '\')">' + S.woUseFile + '</button></div>'; };
+  try { const d = await api('/api/admin/dispatchers/' + idv + '/thread'); el.innerHTML = dispThreadHtml125(d.messages || [], S, mkBtn); }
+  catch (e) { el.innerHTML = '<div class="empty"><p class="mut">⚠️ ' + (e.message || 'failed') + '</p></div>'; }
+}
+async function sendAdminDispMsg125(idv){
+  const ta = document.getElementById('dispThreadText-' + idv); const fi = document.getElementById('dispThreadFiles-' + idv); const msg = document.getElementById('dispThreadMsg-' + idv);
+  const text = ((ta && ta.value) || '').trim();
+  readFilesAsData125(fi, async function(atts) {
+    try {
+      await api('/api/admin/dispatchers/' + idv + '/thread/messages', { method: 'POST', body: JSON.stringify({ text, attachments: atts }) });
+      if (ta) ta.value = ''; if (fi) fi.value = ''; if (msg) msg.textContent = '✅ Sent.';
+      loadAdminDispThread125(idv);
+    } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
+  });
+}
+async function saveDispComm125(){
+  const inp = document.getElementById('dispCommPct'); if (!inp) return;
+  const s = document.getElementById('dispCommSaved');
+  try { await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ dispatcherCommissionPct: Number(inp.value) }) }); if (s) s.textContent = 'Saved.'; }
+  catch (e) { if (s) s.textContent = '⚠️ ' + (e.message || 'failed'); }
+}
+// ---------- v125 ADMIN: active work orders (Part 2) ----------
+// Gabriel's side of the same living records: create (directly, or
+// activated from a channel file via the thread's "Work order from
+// this file" tap), move the plate, move the status, and the same
+// WO-scoped map — his version adds the unmeasured-tech count. His
+// master tech map stays a separate, admin-only surface; this panel
+// only ever shows the techs relevant to one work order.
+async function loadAdminWorkOrders125(){
+  const el = document.getElementById('adminWorkOrders'); if (!el) return;
+  const S = DISP125.en;
+  try {
+    const d = await api('/api/admin/work-orders');
+    const dd = await api('/api/admin/dispatchers');
+    const disps = dd.dispatchers || [];
+    const opts = '<option value="">— Unassigned pool —</option>' + disps.map(function(u) { return '<option value="' + u.id + '">' + escHtml(u.name) + '</option>'; }).join('');
+    let x = '<div class="card"><b>🗂 Active work orders</b><br><span class="mut">Living work orders — posted by you or by a dispatcher, worked through nueva → asignada → en_curso → hecha → cerrada. A work order is offered ONLY to techs within ' + d.radiusMiles + ' miles of the site (Part 4 sends the offers). Work orders never carry client contact channels or billing identifiers.</span>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><input id="awoTitle" placeholder="Title" style="flex:2;min-width:180px"><input id="awoName" placeholder="Customer or vendor" style="flex:1;min-width:150px"><input id="awoSource" placeholder="Source / vendor (NFD, Spartan…)" style="flex:1;min-width:150px"></div>';
+    x += '<textarea id="awoScope" rows="2" style="width:100%;margin-top:6px" placeholder="Scope / what needs doing"></textarea>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input id="awoCity" placeholder="City" style="flex:1;min-width:110px"><input id="awoAddress" placeholder="Site address" style="flex:2;min-width:180px"><input id="awoOnsite" placeholder="On-site contact" style="flex:1;min-width:140px"><input id="awoDue" type="date" style="flex:1;min-width:140px"></div>';
+    x += '<textarea id="awoInstr" rows="2" style="width:100%;margin-top:6px" placeholder="Photo / report-back instructions"></textarea>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center"><select id="awoDispatcher" style="flex:1;min-width:170px">' + opts + '</select><input id="awoReq" placeholder="Linked order id (optional)" style="flex:1;min-width:150px"><select id="awoPayType" style="flex:1;min-width:140px"><option value="app">Paid in app / Stripe</option><option value="cash">Cash job</option></select></div>';
+    x += '<p class="mut" id="awoAttLine" style="display:none"></p><input type="hidden" id="awoAttId">';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><button type="button" class="black" onclick="createAdminWo125()">Post work order</button><span class="mut" id="awoCreateMsg"></span></div></div>';
+    x += '<div id="awoList" style="margin-top:10px">' + ((d.workOrders || []).length ? d.workOrders.map(function(wo) { return woCardHtml125(wo, S, 'admin') + ''; }).join('') : '<div class="empty"><p class="mut">No work orders yet.</p></div>') + '</div>';
+    el.innerHTML = x;
+    // plate selects ride a second pass (they need the dispatcher list)
+    (d.workOrders || []).forEach(function(wo) {
+      const card = document.getElementById('wost-admin-' + wo.id);
+      if (card && card.parentElement) {
+        const sel = document.createElement('select');
+        sel.innerHTML = opts; sel.value = wo.dispatcherId || '';
+        sel.onchange = function() { setAdminWoPlate125(wo.id, sel.value); };
+        card.parentElement.appendChild(sel);
+      }
+    });
+  } catch (e) {}
+  loadAdminDispatchLedger125();
+}
+async function createAdminWo125(){
+  const msg = document.getElementById('awoCreateMsg');
+  try {
+    const body = woFormValues125('awo');
+    const dsel = document.getElementById('awoDispatcher'); if (dsel && dsel.value) body.dispatcherId = dsel.value;
+    const rq = document.getElementById('awoReq'); if (rq && rq.value.trim()) body.linkedRequestId = rq.value.trim();
+    await api('/api/admin/work-orders', { method: 'POST', body: JSON.stringify(body) });
+    if (msg) msg.textContent = '✅ Posted.';
+    loadAdminWorkOrders125();
+  } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
+}
+async function setAdminWoPlate125(woId, dispatcherId){
+  try { await api('/api/admin/work-orders/' + woId, { method: 'PATCH', body: JSON.stringify({ dispatcherId }) }); loadAdminWorkOrders125(); }
+  catch (e) { alert(e.message || 'failed'); loadAdminWorkOrders125(); }
+}
 async function toggleReviewPublished(idv, pub){
   try{ await api('/api/jobs/' + idv, { method: 'PATCH', body: JSON.stringify({ reviewPublished: pub }) }); loadAdminRatings(); loadAdminJobs(); }
   catch(e){ alert(e.message); }
@@ -5467,6 +6104,33 @@ async function refreshJobCandidates(){
   }).join('<br>') || 'Sin trabajadores activos todavía.');
 }
 function queueJobCandidates(){ if (jCandTimer) clearTimeout(jCandTimer); jCandTimer = setTimeout(refreshJobCandidates, 350); }
+// v125 (live margin panel, GABRIEL'S formula — not Gemini's): Net =
+// Customer Price − Worker Pay − Stripe fee (2.9% of price + $0.30) −
+// Captain override (5% of price; $0 on $75 flat services and
+// junk/hauling — the panel's checkbox). Below Gabriel's 20% floor the
+// panel flags in brand red #e42535.
+function ghsMarginPanel125(price, pay, noOverride){
+  const p = Number(price) || 0, w = Number(pay) || 0;
+  const r2 = function (n) { return Math.round(n * 100) / 100; };
+  const stripeFee = p > 0 ? r2(p * 0.029 + 0.30) : 0;
+  const captainOverride = (!noOverride && p > 0) ? r2(p * 0.05) : 0;
+  const net = r2(p - w - stripeFee - captainOverride);
+  const pct = p > 0 ? Math.round((net / p) * 1000) / 10 : 0;
+  return { price: p, pay: w, stripeFee, captainOverride, net, pct, belowFloor: p > 0 && pct < 20 };
+}
+function paintMarginPanel125(){
+  const priceEl = document.getElementById('jCustPrice'), payEl = document.getElementById('jPay'), out = document.getElementById('jMarginOut'), panel = document.getElementById('jMarginPanel'), chk = document.getElementById('jNoOverride');
+  if (!priceEl || !payEl || !out) return;
+  const m = ghsMarginPanel125(priceEl.value, payEl.value, !!(chk && chk.checked));
+  if (!(m.price > 0)) { out.textContent = 'Enter a customer price and a pay offer.'; out.style.color = ''; if (panel) panel.style.borderColor = '#33333b'; return; }
+  out.innerHTML = 'Net <b>$' + m.net.toFixed(2) + '</b> · margin <b>' + m.pct.toFixed(1) + '%</b> <span class="mut">(Stripe $' + m.stripeFee.toFixed(2) + ' · captain $' + m.captainOverride.toFixed(2) + ')</span>' + (m.belowFloor ? ' <b>⚠ BELOW the 20% floor</b>' : '');
+  out.style.color = m.belowFloor ? '#e42535' : '';
+  if (panel) panel.style.borderColor = m.belowFloor ? '#e42535' : '#2fbf71';
+}
+function wireMarginPanel125(){
+  ['jPay', 'jCustPrice', 'jNoOverride'].forEach(function (id) { const el = document.getElementById(id); if (el && !el.dataset.mw125) { el.dataset.mw125 = '1'; el.addEventListener('input', paintMarginPanel125); el.addEventListener('change', paintMarginPanel125); } });
+  paintMarginPanel125();
+}
 async function createJob(){
   const wid = (document.getElementById('jWorker') || {}).value || '';
   const body = {service:document.getElementById('jService').value, city:document.getElementById('jCity').value, when:document.getElementById('jWhen').value, schedDate:document.getElementById('jSchedDate').value, schedTime:document.getElementById('jSchedTime').value, description:document.getElementById('jDesc').value, payOffer:document.getElementById('jPay').value, customerPrice:document.getElementById('jCustPrice').value, customerName:document.getElementById('jName').value, customerPhone:document.getElementById('jPhone').value, address:document.getElementById('jAddr').value, notes:document.getElementById('jNotes').value};
@@ -7727,6 +8391,7 @@ function applyMenuLang() {
   if (typeof isJoinPromoActive === 'function' && isJoinPromoActive()) renderJoinPromo();
   if (typeof paintStaticChrome === 'function') paintStaticChrome();
   if (typeof renderPublicReviews === 'function') renderPublicReviews(); // v81: real reviews re-render in the new language (after the home painters)
+  paintCommercial125(); // v125: the commercial intake follows the same toggle
 }
 function svcName(id) { const s = MENU_CATALOG[id]; if (!s) return id; return (menuLang() === 'es' && MENU_ES[id]) ? MENU_ES[id][0] : s.name; }
 function svcMeta(id) { const s = MENU_CATALOG[id]; if (!s) return ''; return (menuLang() === 'es' && MENU_ES[id]) ? MENU_ES[id][1] : s.meta; }
