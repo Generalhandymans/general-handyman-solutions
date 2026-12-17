@@ -4785,6 +4785,11 @@ function normalizeEstimate(input, request) {
   // v44 (pay in full): the amount due to book defaults to the FULL total —
   // Gabriel still overrides it by hand in the builder whenever he wants.
   const est = { items, options, selectedOption, asap, discountPct, credit, memberDiscount: !!raw.memberDiscount,
+    // v126 (Gabriel, 2026-12-17): estimates he orders made (vendor/B2B
+    // payment-link style) NEVER carry the HomeCare join promo. The
+    // builder sets this flag; the estimate page and the member
+    // endpoints honor it absolutely.
+    noMemberPromo: raw.noMemberPromo === true,
     validUntil: vu, photos, sentAt: null, remindedAt: null,
     bookingAuto: raw.bookingDue == null || raw.bookingDue === '',
     bookingDue: raw.bookingDue == null || raw.bookingDue === '' ? 0 : clampMoney(raw.bookingDue),
@@ -5090,6 +5095,7 @@ function estimatePageLink(r) { return appBase() + '/estimate/' + r.id; }
 // Returns true when the discount was newly applied.
 function applyEstimateMemberDiscount(r, memberUser) {
   if (!r || !r.estimate || !memberUser || r.status !== 'Quoted') return false;
+  if (r.estimate.noMemberPromo || r.commercial) return false; // v126: promo-free estimates never take member pricing
   const est = r.estimate;
   const variant = memberVariantOfEstimate(est);
   if (variant === est) return false;
@@ -5200,7 +5206,10 @@ function estimatePageHtml(r, user, langOverride, notice) {
   const disp = isMember && !e.memberDiscount ? memberVariantOfEstimate(e) : e;
   const memberDisp = memberVariantOfEstimate(e);
   const joinAmounts = { list: usd(e.total), member: usd(memberDisp.total), save: usd(money((Number(e.total) || 0) - (Number(memberDisp.total) || 0))) };
-  const canJoin = !isMember && money((Number(e.total) || 0) - (Number(memberDisp.total) || 0)) > 0;
+  const canJoin = !isMember && !e.noMemberPromo && !r.commercial && money((Number(e.total) || 0) - (Number(memberDisp.total) || 0)) > 0; // v126: no promo on team-ordered/vendor estimates
+  if (e.noMemberPromo || r.commercial) { // v126: promo copy does not even ride in the page source
+    for (const L of ['en', 'es']) { EI[L].joinLabel = ''; EI[L].joinBody = ''; EI[L].joinBtn = ''; EI[L].memberAppliedH = ''; EI[L].memberAppliedBody = ''; }
+  }
   const fmtDate = (dstr) => { const t = Date.parse(String(dstr || '') + 'T00:00:00Z'); return isNaN(t) ? String(dstr || '') : new Date(t).toLocaleDateString(initLang === 'es' ? 'es-US' : 'en-US', { timeZone: 'UTC' }); };
   const langBtn = (l, lbl) => '<button type="button" data-lang-btn="' + l + '" style="background:' + (initLang === l ? '#e42535' : 'transparent') + ';color:#fff;border:1px solid #555;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;cursor:pointer">' + lbl + '</button>';
   const head = '<!doctype html><html lang="' + initLang + '"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + S.titleEst + ' ' + escMail(r.id) + ' — General Handyman Solutions</title>'
@@ -11415,7 +11424,7 @@ async function handleRequest(req, res) {
     const email = cleanText(b.customerEmail, 160).toLowerCase();
     if (!cleanText(b.customerName, 80) && !email) return send(res, 400, { error: 'add at least the customer name or email so the estimate can be sent' });
     const cust = email ? db.users.find(u => u.role === 'customer' && (u.email || '').toLowerCase() === email) : null;
-    const r = { id: linkId('GHS'), customerId: cust ? cust.id : '', customerName: cleanText(b.customerName, 80) || (cust ? cust.name : ''), customerEmail: email, customerPhone: cleanText(b.customerPhone, 40) || (cust ? (cust.phone || '') : ''), service: cleanText(b.service, 120) || 'Estimate', description: cleanText(b.description, 1000) || 'Estimate prepared by the Team.', city: cleanText(b.city, 80), address: cleanText(b.address, 300), when: cleanText(b.when, 200), estimateType: 'inperson', membership: 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: '', estimate: null, photos: [], messages: [{ from: 'team', name: 'General Handyman Solutions Team', text: 'Estimate started by the Team — add the lines (menu, labor, materials), preview it as the customer, then send.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
+    const r = { id: linkId('GHS'), customerId: cust ? cust.id : '', customerName: cleanText(b.customerName, 80) || (cust ? cust.name : ''), customerEmail: email, customerPhone: cleanText(b.customerPhone, 40) || (cust ? (cust.phone || '') : ''), service: cleanText(b.service, 120) || 'Estimate', description: cleanText(b.description, 1000) || 'Estimate prepared by the Team.', city: cleanText(b.city, 80), address: cleanText(b.address, 300), when: cleanText(b.when, 200), estimateType: 'inperson', membership: 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: '', estimate: null, photos: [], teamCreated: true, messages: [{ from: 'team', name: 'General Handyman Solutions Team', text: 'Estimate started by the Team — add the lines (menu, labor, materials), preview it as the customer, then send.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
     db.requests.unshift(r);
     audit(user, 'estimate.new', r.id, (r.customerName || r.customerEmail || '') + ' · ' + (r.service || ''));
     save();
@@ -11437,7 +11446,7 @@ async function handleRequest(req, res) {
     if (!srcR.estimate) return send(res, 400, { error: 'this request has no estimate to duplicate' });
     const estCopy = JSON.parse(JSON.stringify(srcR.estimate));
     estCopy.sentAt = null; estCopy.remindedAt = null; estCopy.validUntil = '';
-    const r = { id: linkId('GHS'), customerId: srcR.customerId || '', customerName: srcR.customerName || '', customerEmail: srcR.customerEmail || '', customerPhone: srcR.customerPhone || '', service: srcR.service || '', description: srcR.description || '', city: srcR.city || '', address: srcR.address || '', when: srcR.when || '', estimateType: srcR.estimateType || 'inperson', membership: srcR.membership || 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: srcR.quoteNote || '', estimate: estCopy, photos: [], messages: [{ from: 'team', name: 'General Handyman Solutions Team', text: 'Estimate duplicated from ' + srcR.id + ' — review the lines and the valid-until date, then send.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
+    const r = { id: linkId('GHS'), customerId: srcR.customerId || '', customerName: srcR.customerName || '', customerEmail: srcR.customerEmail || '', customerPhone: srcR.customerPhone || '', service: srcR.service || '', description: srcR.description || '', city: srcR.city || '', address: srcR.address || '', when: srcR.when || '', estimateType: srcR.estimateType || 'inperson', membership: srcR.membership || 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: srcR.quoteNote || '', estimate: estCopy, photos: [], teamCreated: !!srcR.teamCreated, commercial: srcR.commercial || undefined, messages: [{ from: 'team', name: 'General Handyman Solutions Team', text: 'Estimate duplicated from ' + srcR.id + ' — review the lines and the valid-until date, then send.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
     db.requests.unshift(r);
     audit(user, 'estimate.duplicate', r.id, 'cloned from ' + srcR.id);
     save();
@@ -12479,6 +12488,7 @@ async function handleRequest(req, res) {
     if (!user) return send(res, 401, { error: 'create your account above first, then tap Join' });
     if (!['customer', 'admin'].includes(user.role)) return send(res, 403, { error: 'not allowed' });
     if (r.status !== 'Quoted') return send(res, 400, { error: 'this estimate is no longer awaiting approval (status: ' + r.status + ')' });
+    if (r.estimate.noMemberPromo || r.commercial) return send(res, 400, { error: 'membership pricing does not apply to this estimate' }); // v126
     if (estimateIsExpired(r.estimate)) return send(res, 400, { error: 'this estimate has expired — ask the Team for a fresh one' });
     if (cartMemberUserFor(user, r.customerEmail || '')) return send(res, 200, { member: true });
     if (!stripeReady()) return send(res, 400, { error: 'online payments are not connected yet — text/call (707) 862-3773 to join' });
