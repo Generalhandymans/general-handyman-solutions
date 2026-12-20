@@ -176,7 +176,15 @@
     <div id="workerExtra" style="display:none">
       <label data-w="applyingAs">Applying as</label>
       <div class="pick" id="wRole"><button type="button" data-v="Skilled subcontractor" data-w="roleSkilled">Skilled subcontractor</button><button type="button" data-v="Helper" data-w="roleHelper">Helper</button></div>
-      <label data-w="cityLive">City you live in</label><input id="wCity" placeholder="Fairfield">
+      <!-- v127 (Gabriel, 2026-12-20): EXACT home address is required on
+           the application — dispatch proximity runs off where the tech
+           actually lives. Team/admin only, never customers or other techs. -->
+      <label data-w="homeStreetLabel">Exact home address — street</label><input id="wHomeStreet" placeholder="123 Main St, Apt 4" autocomplete="street-address" maxlength="160" required>
+      <div class="row">
+        <div><label data-w="cityLive">City you live in</label><input id="wCity" placeholder="Fairfield" autocomplete="address-level2" required></div>
+        <div><label data-w="homeZipLabel">Home ZIP code</label><input id="wHomeZip" placeholder="94533" inputmode="numeric" autocomplete="postal-code" maxlength="10" required></div>
+      </div>
+      <p class="mut" data-w="homePrivacyNote" style="font-size:12.5px;margin:4px 0 0">🔒 Your exact home address is only seen by the Team/admin for dispatch — never by customers or other technicians.</p>
       <label data-w="areasWork">Areas you can work</label><input id="wAreas" placeholder="Fairfield, Vacaville, Vallejo...">
       <!-- v84: SOLO TÉCNICOS — this whole block renders only for the
            TÉCNICO class (paintWorkerClass hides it for AYUDANTE, and its

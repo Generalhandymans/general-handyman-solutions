@@ -182,7 +182,7 @@ const W_I18N = {
     classAyudante: 'Helper', classAyudanteSub: 'I want to work and learn', classAyudanteLines: 'General help · Cleanup · Yard work · Job support · No experience needed — learn here',
     classRequired: 'First pick your class in step 1: Technician or Helper.', techOnlyStep: 'Technicians only', primaryTradeLabel: 'Main trade', primaryTradePh: 'Select your trade', primaryTradePainting: 'Painting',
     ownToolsLabel: 'Your own tools?', ownTransportLabel: 'Your own transportation?', classYes: 'Yes', classNo: 'No',
-    applyingAs: 'Applying as', roleSkilled: 'Skilled subcontractor', roleHelper: 'Helper', cityLive: 'City you live in', areasWork: 'Areas you can work',
+    applyingAs: 'Applying as', roleSkilled: 'Skilled subcontractor', roleHelper: 'Helper', cityLive: 'City you live in', areasWork: 'Areas you can work', homeStreetLabel: 'Exact home address — street *', homeZipLabel: 'Home ZIP code *', homePrivacyNote: '🔒 Your exact home address is only seen by the Team/admin for dispatch — never by customers or other technicians.', homeAddressRequired: 'Your exact home address is required: street, city and ZIP — the Team dispatches jobs by where you live.', homeZipInvalid: 'Enter a valid home ZIP code (5 digits).',
     skillsTap: 'Skills — tap all that apply', skGeneral: 'General handyman', skCarpentry: 'Carpentry', skPaint: 'Paint & drywall', skElectrical: 'Electrical swaps', skPlumbing: 'Plumbing help', skMechanic: 'Mobile mechanic', skInstalls: 'Installs & assembly', skYard: 'Landscaping / yard',
     tradesAppLabel: 'Your trades — your level in each (1 = knows nothing · 3 = good, works solo · 5 = master) — and check if you have the tools',
     lvl1: '1 — Nothing', lvl2: '2 — Helper', lvl3: '3 — Good', lvl4: '4 — Advanced', lvl5: '5 — Master', toolsFlag: '🔧 Tools',
@@ -250,7 +250,7 @@ const W_I18N = {
     classAyudante: 'Ayudante', classAyudanteSub: 'Quiero trabajar y aprender', classAyudanteLines: 'Ayuda general · Limpieza · Yarda · Apoyo en trabajos · Sin experiencia — aprende aquí',
     classRequired: 'Primero elige tu clase en el paso 1: Técnico o Ayudante.', techOnlyStep: 'Solo técnicos', primaryTradeLabel: 'Oficio principal', primaryTradePh: 'Selecciona tu oficio', primaryTradePainting: 'Pintura',
     ownToolsLabel: '¿Herramientas propias?', ownTransportLabel: '¿Transporte propio?', classYes: 'Sí', classNo: 'No',
-    applyingAs: 'Aplicando como', roleSkilled: 'Subcontratista calificado', roleHelper: 'Ayudante', cityLive: 'Ciudad donde vives', areasWork: 'Áreas donde puedes trabajar',
+    applyingAs: 'Aplicando como', roleSkilled: 'Subcontratista calificado', roleHelper: 'Ayudante', cityLive: 'Ciudad donde vives', areasWork: 'Áreas donde puedes trabajar', homeStreetLabel: 'Dirección exacta de tu casa — calle *', homeZipLabel: 'ZIP de tu casa *', homePrivacyNote: '🔒 Tu dirección exacta solo la ve el Team/admin para despacharte trabajos — nunca los clientes ni otros técnicos.', homeAddressRequired: 'Tu dirección exacta es obligatoria: calle, ciudad y ZIP — el Team despacha los trabajos según dónde vives.', homeZipInvalid: 'Escribe un ZIP válido de tu casa (5 dígitos).',
     skillsTap: 'Habilidades — toca todas las que apliquen', skGeneral: 'Handyman general', skCarpentry: 'Carpintería', skPaint: 'Pintura y drywall', skElectrical: 'Cambios eléctricos', skPlumbing: 'Ayuda de plomería', skMechanic: 'Mecánico móvil', skInstalls: 'Instalaciones y armado', skYard: 'Jardinería / yarda',
     tradesAppLabel: 'Tus oficios — tu nivel en cada uno (1 = no sabe nada · 3 = bueno, trabaja solo · 5 = master) — y marca si tienes la herramienta',
     lvl1: '1 — Nada', lvl2: '2 — Ayudante', lvl3: '3 — Bueno', lvl4: '4 — Avanzado', lvl5: '5 — Master', toolsFlag: '🔧 Herramienta',
@@ -1763,7 +1763,7 @@ async function doAuth(){
   const email=document.getElementById('aEmail').value.trim(), password=document.getElementById('aPass').value;
   try{
     if(curMode==='login'){ const d=await api('/api/login',{method:'POST', body:JSON.stringify({email,password})}); me=d.user; syncEntryFlag(); healWorkerLocFlag(); healLangFromAccount(); }
-    else { if (curMode==='worker' && !workerClassSel) { showErr(WT('classRequired')); return; } const availCbs = workerAvailFromForm(); const profile = curMode==='worker' ? { applyingAs:pickOne('wRole'), city:document.getElementById('wCity').value.trim(), areas:document.getElementById('wAreas').value.trim(), skills:pickVals('wSkills'), gear:pickVals('wGear'), experience:document.getElementById('wExp').value, vehicleStyle:document.getElementById('wVehicle').value, haul:document.getElementById('wHaul').value, license:document.getElementById('wLicense').value, insurance:document.getElementById('wInsurance').value, availability:availCbs.summary, notes:document.getElementById('wNotes').value.trim(), tradeSkills:pickTradeSkills(), primaryTrade:(document.getElementById('wPrimaryTrade')||{}).value || '', ownTools: pickOne('wOwnTools') ? pickOne('wOwnTools')==='yes' : undefined, ownTransport: pickOne('wOwnTransport') ? pickOne('wOwnTransport')==='yes' : undefined } : {};
+    else { if (curMode==='worker' && !workerClassSel) { showErr(WT('classRequired')); return; } if (curMode==='worker') { const hs127=document.getElementById('wHomeStreet').value.trim(), hc127=document.getElementById('wCity').value.trim(), hz127=document.getElementById('wHomeZip').value.trim(); if (!hs127 || !hc127 || !hz127) { showErr(WT('homeAddressRequired')); return; } if (!/^\d{5}(-\d{4})?$/.test(hz127)) { showErr(WT('homeZipInvalid')); return; } } const availCbs = workerAvailFromForm(); const profile = curMode==='worker' ? { applyingAs:pickOne('wRole'), city:document.getElementById('wCity').value.trim(), homeAddress:document.getElementById('wHomeStreet').value.trim(), homeCity:document.getElementById('wCity').value.trim(), homeZip:document.getElementById('wHomeZip').value.trim(), areas:document.getElementById('wAreas').value.trim(), skills:pickVals('wSkills'), gear:pickVals('wGear'), experience:document.getElementById('wExp').value, vehicleStyle:document.getElementById('wVehicle').value, haul:document.getElementById('wHaul').value, license:document.getElementById('wLicense').value, insurance:document.getElementById('wInsurance').value, availability:availCbs.summary, notes:document.getElementById('wNotes').value.trim(), tradeSkills:pickTradeSkills(), primaryTrade:(document.getElementById('wPrimaryTrade')||{}).value || '', ownTools: pickOne('wOwnTools') ? pickOne('wOwnTools')==='yes' : undefined, ownTransport: pickOne('wOwnTransport') ? pickOne('wOwnTransport')==='yes' : undefined } : {};
       const serviceAddress = (curMode==='customer' || curMode==='join') ? document.getElementById('aServiceAddress').value.trim() : '';
       // v77: a plan picked in the plain form's OPTIONAL membership picker
       // arms the standard resume — after the account exists, submit
@@ -4326,17 +4326,19 @@ async function loadAdminWorkers(){
     // structured availability from his application checkboxes reads in
     // one line (days · shifts · ⚡ on-demand).
     const noPhonePill = w.phone ? '' : ' <span class="pill" style="background:#7a1616;color:#fff">⚠ Incomplete — no phone</span>';
+    const homeLine127 = w.homeAddress ? '<br><span class="mut">🏠 Home (Team only):</span> '+escHtml(w.homeAddress)+', '+escHtml(w.homeCity||pf.city||'')+' '+escHtml(w.homeZip||'') : '';
+    const noHomePill127 = w.homeAddress ? '' : ' <span class="pill" style="background:#7a1616;color:#fff">⚠ No home address on file</span>';
     // v84: the class badge — every worker is TÉCNICO or AYUDANTE.
     const classPill = ' <span class="pill wclass-pill' + (w.workerClass === 'ayudante' ? ' ayudante' : '') + '" style="background:' + (w.workerClass === 'ayudante' ? '#8a6d1a' : '#0b0b0b') + ';color:#fff">' + (w.workerClass === 'ayudante' ? 'AYUDANTE' : 'TÉCNICO') + '</span>';
     const AV_DAY_NAMES = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
     const avW = w.availability || {};
     const availLine = ((avW.days||[]).length || (avW.shifts||[]).length || avW.onDemand) ? '<br><span class="mut">Availability:</span> ' + (avW.days||[]).map(function(d){ return AV_DAY_NAMES[d] || ''; }).filter(Boolean).join(' ') + ((avW.shifts||[]).length ? ' · ' + avW.shifts.join(', ') : '') + (avW.onDemand ? ' · ⚡ on-demand' : '') : '';
-    return '<div class="card">'+avatarHtml(w.photo, w.name, 38)+' <b>'+escHtml(w.name)+'</b> ('+escHtml(w.email)+(w.phone?' • '+escHtml(w.phone):'')+') <span class="pill">'+escHtml(w.status)+'</span> <span class="pill">'+(w.payoutsSetup==='ready'?'\u{1F4B3} Stripe Connect: Connected':(w.payoutsSetup==='pending'?'\u{1F4B3} Stripe Connect: Pending':'\u{1F4B3} Stripe Connect: Not started'))+'</span>' + noPhonePill + classPill
-    + (pf.city ? '<br><span class="mut">City:</span> '+escHtml(pf.city) : '') + (topTrades ? '<br><span class="mut">Top trades:</span> '+topTrades : '') + availLine
+    return '<div class="card">'+avatarHtml(w.photo, w.name, 38)+' <b>'+escHtml(w.name)+'</b> ('+escHtml(w.email)+(w.phone?' • '+escHtml(w.phone):'')+') <span class="pill">'+escHtml(w.status)+'</span> <span class="pill">'+(w.payoutsSetup==='ready'?'\u{1F4B3} Stripe Connect: Connected':(w.payoutsSetup==='pending'?'\u{1F4B3} Stripe Connect: Pending':'\u{1F4B3} Stripe Connect: Not started'))+'</span>' + noPhonePill + noHomePill127 + classPill
+    + (pf.city ? '<br><span class="mut">City:</span> '+escHtml(pf.city) : '') + homeLine127 + (topTrades ? '<br><span class="mut">Top trades:</span> '+topTrades : '') + availLine
     + '<br><button onclick="setWorker(\''+w.id+'\',\'active\')">Make ACTIVE</button> <button class="ghost" onclick="setWorker(\''+w.id+'\',\'review\')">On review</button> <button class="ghost" onclick="setWorker(\''+w.id+'\',\'notfit\')">Not a fit</button> <button class="ghost" onclick="toggleWorkerDetail(\''+w.id+'\',this)">Ver detalle ▾</button> <button class="ghost" onclick="delWorker(\''+w.id+'\',\''+w.name.replace(/'/g,"\\'")+'\')">Delete worker</button>'+(w.photo?' <button class="ghost" onclick="removeWorkerPhoto(\''+w.id+'\')">Remove photo</button>':'')
     + '<div id="wdetail-'+w.id+'" style="display:none">'
     + row('Applying as', pf.applyingAs) + row('Class', w.workerClass === 'ayudante' ? 'Ayudante' : 'Técnico') + row('Main trade', pf.primaryTrade) + row('Own tools', pf.ownTools === true ? 'Yes' : (pf.ownTools === false ? 'No' : '')) + row('Own transport', pf.ownTransport === true ? 'Yes' : (pf.ownTransport === false ? 'No' : ''))
-    + row('City', pf.city) + row('Areas', pf.areas)
+    + row('City', pf.city) + row('Home address (Team only)', w.homeAddress ? (w.homeAddress + ', ' + (w.homeCity||'') + ' ' + (w.homeZip||'')) : '⚠ No home address on file') + row('Areas', pf.areas)
     + row('Skills', (pf.skills||w.skills||[]).join(', ')) + row('Has', (pf.gear||[]).join(', '))
     + row('Experience', pf.experience) + row('Tools', pf.toolsLevel) + row('Vehicle', pf.vehicleStyle||w.vehicle)
     + row('Haul', pf.haul) + row('Transport', pf.transport) + row('License/ID', pf.license) + row('Insurance', pf.insurance)
@@ -6061,6 +6063,9 @@ function editWorkerForm(idv){
     + inp('ew-phone-'+idv,'Phone',w.phone)
     + inp('ew-email-'+idv,'Email (their login)',w.email)
     + inp('ew-city-'+idv,'City',pf.city)
+    + inp('ew-home-'+idv,'Exact home address — street (Team only)',w.homeAddress)
+    + inp('ew-homecity-'+idv,'Home city',w.homeCity)
+    + inp('ew-homezip-'+idv,'Home ZIP',w.homeZip)
     + inp('ew-skills-'+idv,'Skills (comma separated)',((pf.skills||w.skills||[]).join(', ')))
     + inp('ew-exp-'+idv,'Experience',pf.experience)
     + inp('ew-veh-'+idv,'Vehicle',pf.vehicleStyle||w.vehicle)
@@ -6073,6 +6078,7 @@ async function saveWorkerEdit(idv){
   try{
     await api('/api/workers/'+idv,{method:'PATCH',body:JSON.stringify({
       name:v('ew-name-'+idv), phone:v('ew-phone-'+idv), email:v('ew-email-'+idv),
+      homeAddress:v('ew-home-'+idv), homeCity:v('ew-homecity-'+idv), homeZip:v('ew-homezip-'+idv),
       profile:{city:v('ew-city-'+idv), skills:skills, experience:v('ew-exp-'+idv), vehicleStyle:v('ew-veh-'+idv), notes:v('ew-notes-'+idv)}
     })});
     loadAdminWorkers(); loadAdminMap();

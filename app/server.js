@@ -108,7 +108,33 @@ function checkPw(pw, stored) { // v101 (BAJA-3): malformed stored values still p
   const t = crypto.scryptSync(String(pw == null ? '' : pw), s, 64);
   const exp = Buffer.from(h, 'hex');
   return exp.length === t.length && crypto.timingSafeEqual(exp, t); }
-function pubUser(u) { const membershipPlan = membershipPlanOf(u); const captainArea = (u.role === 'worker' && Array.isArray(db.areas)) ? db.areas.find(a => a.captainId && a.captainId === u.id) : null; return { id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || '', serviceAddress: u.serviceAddress || '', zipCode: u.zipCode || '', homeType: u.homeType || '', yardSize: u.yardSize || '', homeNotes: u.homeNotes || '', startPreference: normalizeStartPreference(u.startPreference), status: u.status || 'active', workerClass: u.role === 'worker' ? (u.workerClass === 'ayudante' ? 'ayudante' : 'tecnico') : undefined, skills: u.skills || [], vehicle: u.vehicle || '', profile: u.profile || {}, homeCareStatus: u.homeCareStatus || 'none', homeCareSince: u.homeCareSince || null, homeCareCancelAt: u.homeCareCancelAt || null, membershipPlan, membershipType: membershipPlan.type, membershipVisitsPerMonth: membershipPlan.visitsPerMonth, freeEstimateUsed: !!u.freeEstimateUsed, freeMonthAvailable: homeCareTrialEligible(u), lang: (u.lang === 'es' || u.lang === 'en') ? u.lang : null, favorites: cleanMenuIdList(u.favorites, 24), recents: cleanMenuIdList(u.recents, 8), payoutsSetup: u.stripeAccountId ? (!!u.stripePayoutsReady ? 'ready' : 'pending') : 'none', payoutsReady: !!u.stripePayoutsReady, locOptIn: u.role === 'worker' ? !!u.locOptInAt : undefined, lastLoc: u.role === 'worker' ? (u.lastLoc || null) : undefined, captainAreaId: captainArea ? captainArea.id : null, captainAreaName: captainArea ? captainArea.name : null, createdAt: u.createdAt, photo: u.role === 'worker' ? workerPhotoOf(u) : undefined, tradeSkills: u.role === 'worker' ? tradeSkillsOf(u) : undefined, skillsRated: u.role === 'worker' ? skillsRatedCount(u) : undefined, availability: u.role === 'worker' ? publicAvailability(u) : undefined }; }
+// v127 (Gabriel, 2026-12-20): a technician's EXACT home address is
+// dispatch data for the Team only. It is stored on u.internal (like
+// the Team-private skill ranks), NEVER on u.profile — pubUser ships
+// the profile wholesale to the worker himself, and the new_worker
+// automation ships it off-box, so the address must not live there.
+// Only the admin-only /api/workers payload attaches it.
+function cleanWorkerHome(src) {
+  const o = (src && typeof src === 'object') ? src : {};
+  const zip = cleanText(o.homeZip, 10);
+  return {
+    homeAddress: cleanText(o.homeAddress, 160),
+    homeCity: cleanText(o.homeCity, 80),
+    homeZip: /^\d{5}(-\d{4})?$/.test(zip) ? zip : ''
+  };
+}
+function workerHomeOf(u) {
+  const h = (u && u.internal) || {};
+  // Legacy tolerance: if an address ever landed on the profile, read
+  // it from there for admin/matcher purposes (pubUser still strips it).
+  const pf = (u && u.profile) || {};
+  return cleanWorkerHome({
+    homeAddress: h.homeAddress || pf.homeAddress,
+    homeCity: h.homeCity || pf.homeCity,
+    homeZip: h.homeZip || pf.homeZip
+  });
+}
+function pubUser(u) { const profile127 = Object.assign({}, u.profile || {}); delete profile127.homeAddress; delete profile127.homeCity; delete profile127.homeZip; const membershipPlan = membershipPlanOf(u); const captainArea = (u.role === 'worker' && Array.isArray(db.areas)) ? db.areas.find(a => a.captainId && a.captainId === u.id) : null; return { id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || '', serviceAddress: u.serviceAddress || '', zipCode: u.zipCode || '', homeType: u.homeType || '', yardSize: u.yardSize || '', homeNotes: u.homeNotes || '', startPreference: normalizeStartPreference(u.startPreference), status: u.status || 'active', workerClass: u.role === 'worker' ? (u.workerClass === 'ayudante' ? 'ayudante' : 'tecnico') : undefined, skills: u.skills || [], vehicle: u.vehicle || '', profile: profile127, homeCareStatus: u.homeCareStatus || 'none', homeCareSince: u.homeCareSince || null, homeCareCancelAt: u.homeCareCancelAt || null, membershipPlan, membershipType: membershipPlan.type, membershipVisitsPerMonth: membershipPlan.visitsPerMonth, freeEstimateUsed: !!u.freeEstimateUsed, freeMonthAvailable: homeCareTrialEligible(u), lang: (u.lang === 'es' || u.lang === 'en') ? u.lang : null, favorites: cleanMenuIdList(u.favorites, 24), recents: cleanMenuIdList(u.recents, 8), payoutsSetup: u.stripeAccountId ? (!!u.stripePayoutsReady ? 'ready' : 'pending') : 'none', payoutsReady: !!u.stripePayoutsReady, locOptIn: u.role === 'worker' ? !!u.locOptInAt : undefined, lastLoc: u.role === 'worker' ? (u.lastLoc || null) : undefined, captainAreaId: captainArea ? captainArea.id : null, captainAreaName: captainArea ? captainArea.name : null, createdAt: u.createdAt, photo: u.role === 'worker' ? workerPhotoOf(u) : undefined, tradeSkills: u.role === 'worker' ? tradeSkillsOf(u) : undefined, skillsRated: u.role === 'worker' ? skillsRatedCount(u) : undefined, availability: u.role === 'worker' ? publicAvailability(u) : undefined }; }
 function send(res, code, obj, headers) {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
   res.writeHead(code, Object.assign({ 'Content-Type': typeof obj === 'string' ? 'text/html; charset=utf-8' : 'application/json' }, headers || {}));
@@ -1876,11 +1902,16 @@ async function jobCoords(j) {
 // board fails open (never hides everything), now FLAGGED baseUnmeasured.
 async function workerBaseCoords(w) {
   if (!w) return null;
-  const city = String((w.profile || {}).city || '').trim();
-  if (city) {
-    const key = city.toLowerCase();
+  // v127: the base is the tech's home ZIP + city when on file (more
+  // precise than the declared city alone); the street itself never
+  // leaves the server — only ZIP/city go to the geocoder.
+  const home127 = workerHomeOf(w);
+  const city = home127.homeCity || String((w.profile || {}).city || '').trim();
+  if (city || home127.homeZip) {
+    const q = home127.homeZip ? ((city ? city + ', CA ' : '') + home127.homeZip + ', USA') : (city + ', CA, USA');
+    const key = q.toLowerCase();
     if (w.baseGeoFor === key && w.baseLat != null && w.baseLng != null) return { lat: Number(w.baseLat), lng: Number(w.baseLng) };
-    const c = await geocodeQuery(city + ', CA, USA');
+    const c = await geocodeQuery(q);
     if (c) { w.baseLat = c.lat; w.baseLng = c.lng; w.baseGeoFor = key; save(); return c; }
   }
   if (w.lastLoc && isFinite(Number(w.lastLoc.lat)) && isFinite(Number(w.lastLoc.lng))) return { lat: Number(w.lastLoc.lat), lng: Number(w.lastLoc.lng) };
@@ -1907,7 +1938,7 @@ function jobOutOfRange(range) { return !!(range && range.miles != null && range.
 function jobOutOfRangeCached(j, w) {
   if (!j || !w || j.destLat == null || j.destLng == null) return false;
   let blat = null, blng = null;
-  if (w.baseLat != null && w.baseLng != null && w.baseGeoFor === String((w.profile || {}).city || '').trim().toLowerCase()) { blat = Number(w.baseLat); blng = Number(w.baseLng); }
+  if (w.baseLat != null && w.baseLng != null && (w.baseGeoFor === String((w.profile || {}).city || '').trim().toLowerCase() || /\d{5}/.test(String(w.baseGeoFor || '')))) { blat = Number(w.baseLat); blng = Number(w.baseLng); }
   else if (w.lastLoc && isFinite(Number(w.lastLoc.lat)) && isFinite(Number(w.lastLoc.lng))) { blat = Number(w.lastLoc.lat); blng = Number(w.lastLoc.lng); }
   if (blat == null || blng == null) return false;
   return haversineMiles(blat, blng, Number(j.destLat), Number(j.destLng)) > JOB_RANGE_MILES;
@@ -7461,6 +7492,14 @@ async function handleRequest(req, res) {
     const workerClass = role === 'worker' ? (b.workerClass === 'tecnico' || b.workerClass === 'ayudante' ? b.workerClass : null) : null;
     if (role === 'worker' && !workerClass) return send(res, 400, { error: 'worker class required: tecnico or ayudante', code: 'WORKER_CLASS_REQUIRED' });
     const prof = (b.profile && typeof b.profile === 'object') ? b.profile : {};
+    // v127: exact home address is REQUIRED on a technician application
+    // (Gabriel: dispatch by where the tech actually lives). Extracted
+    // from the profile and stored Team-only on u.internal; the fields
+    // are deleted from prof so no worker/customer/automation payload
+    // can ever carry them.
+    const home127 = role === 'worker' ? cleanWorkerHome({ homeAddress: prof.homeAddress, homeCity: prof.homeCity || prof.city, homeZip: prof.homeZip }) : null;
+    delete prof.homeAddress; delete prof.homeCity; delete prof.homeZip;
+    if (role === 'worker' && (!home127.homeAddress || !home127.homeCity || !home127.homeZip)) return send(res, 400, { error: 'exact home address required: street, city and ZIP', code: 'HOME_ADDRESS_REQUIRED' });
     // Worker self-ratings 1-10 per skill: the worker's own self-assessment at signup. Visible to the worker and the Team (unlike the Team's private 1-5 ranks).
     if (prof.selfRatings && typeof prof.selfRatings === 'object' && !Array.isArray(prof.selfRatings)) {
       const cleanSR = {};
@@ -7500,7 +7539,7 @@ async function handleRequest(req, res) {
     // required — ZIP included: Gabriel's "no obligatorio" rule).
     const homeFields = role === 'customer' ? homeFieldsFrom(b) : { zipCode: '', homeType: '', yardSize: '', homeNotes: '' };
     const startPreference = role === 'customer' ? cleanStartPreference(b.startPreference) : { type: 'asap', date: null };
-    const u = { id: id('USR'), name: cleanText(b.name, 80), email, phone: cleanText(b.phone, 40), serviceAddress, zipCode: homeFields.zipCode, homeType: homeFields.homeType, yardSize: homeFields.yardSize, homeNotes: homeFields.homeNotes, startPreference, role, workerClass: workerClass || undefined, status: role === 'worker' ? 'review' : 'active', skills: Array.isArray(prof.skills) ? prof.skills : (b.skills || []), vehicle: prof.vehicleStyle || b.vehicle || '', profile: prof, tradeSkills, availability: signupAvailability, pw: hashPw(b.password), createdAt: new Date().toISOString() };
+    const u = { id: id('USR'), name: cleanText(b.name, 80), email, phone: cleanText(b.phone, 40), serviceAddress, zipCode: homeFields.zipCode, homeType: homeFields.homeType, yardSize: homeFields.yardSize, homeNotes: homeFields.homeNotes, startPreference, role, workerClass: workerClass || undefined, status: role === 'worker' ? 'review' : 'active', skills: Array.isArray(prof.skills) ? prof.skills : (b.skills || []), vehicle: prof.vehicleStyle || b.vehicle || '', profile: prof, internal: home127 ? Object.assign({}, home127) : undefined, tradeSkills, availability: signupAvailability, pw: hashPw(b.password), createdAt: new Date().toISOString() };
     if (cleanLang(b.lang)) u.lang = b.lang; // v80.19: the UI language at registration becomes the account's saved preference
     stampUserSource(u, b); // v79 P0-7: acquisition source on the record from day one
     db.users.push(u); claimOrphanRecords(u); // v80 P1-1: guest history under this email becomes theirs at signup
@@ -8510,8 +8549,8 @@ async function handleRequest(req, res) {
   // ---------- workers (admin) ----------
   if (p === '/api/workers' && req.method === 'GET') {
     if (!requireRole(user, ['admin'], res)) return;
-    // teamRanks is Team-private: attached here on the admin-only endpoint, never in pubUser.
-    return send(res, 200, { workers: db.users.filter(u => u.role === 'worker').map(u => Object.assign(pubUser(u), { teamRanks: (u.internal && u.internal.skillRanks) || {} })) });
+    // teamRanks + the exact home address (v127) are Team-private: attached here on the admin-only endpoint, never in pubUser.
+    return send(res, 200, { workers: db.users.filter(u => u.role === 'worker').map(u => Object.assign(pubUser(u), { teamRanks: (u.internal && u.internal.skillRanks) || {} }, workerHomeOf(u))) }); // v127: homeAddress/homeCity/homeZip ride ONLY this admin payload
   }
   // v41 dispatch picker data: for a job's trade, every ACTIVE worker with
   // his effective level + tools for that trade, best matches first
@@ -8525,7 +8564,7 @@ async function handleRequest(req, res) {
       const view = tradeSkillsOf(w);
       const e = view[trade];
       const g = view.handyman;
-      return { id: w.id, name: w.name, city: (w.profile || {}).city || '', areas: workerAreas(w), paused: workerPaused(w), availability: publicAvailability(w), trade, level: e ? e.effective : null, selfLevel: e ? e.level : null, verified: e ? e.verified : null, tools: e ? !!e.tools : false, handymanLevel: g ? g.effective : null };
+      return { id: w.id, name: w.name, city: (w.profile || {}).city || '', homeZip: workerHomeOf(w).homeZip, areas: workerAreas(w), paused: workerPaused(w), availability: publicAvailability(w), trade, level: e ? e.effective : null, selfLevel: e ? e.level : null, verified: e ? e.verified : null, tools: e ? !!e.tools : false, handymanLevel: g ? g.effective : null };
     });
     candidates.sort((a, b) => ((b.level || 0) - (a.level || 0)) || ((b.tools ? 1 : 0) - (a.tools ? 1 : 0)) || String(a.name).localeCompare(String(b.name)));
     return send(res, 200, { trade, candidates });
@@ -8616,12 +8655,28 @@ async function handleRequest(req, res) {
       if (typeof pf.notes === 'string') w.profile.notes = cleanText(pf.notes, 500);
       if (Array.isArray(pf.skills)) w.profile.skills = pf.skills.map(s => cleanText(String(s), 60)).filter(Boolean).slice(0, 30);
     }
+    // v127: the Team can set/correct the exact home address (existing
+    // workers who applied before it was required). Team-only storage;
+    // an invalid ZIP is rejected, empty strings clear a field.
+    if (b.homeAddress !== undefined || b.homeCity !== undefined || b.homeZip !== undefined) {
+      const cur127 = workerHomeOf(w);
+      const next127 = cleanWorkerHome({
+        homeAddress: b.homeAddress !== undefined ? b.homeAddress : cur127.homeAddress,
+        homeCity: b.homeCity !== undefined ? b.homeCity : cur127.homeCity,
+        homeZip: b.homeZip !== undefined ? b.homeZip : cur127.homeZip
+      });
+      if (b.homeZip !== undefined && cleanText(b.homeZip, 10) && !next127.homeZip) return send(res, 400, { error: 'home ZIP must be 5 digits (or ZIP+4)', code: 'HOME_ZIP_INVALID' });
+      w.internal = Object.assign({}, w.internal || {}, next127);
+      if (w.profile) { delete w.profile.homeAddress; delete w.profile.homeCity; delete w.profile.homeZip; }
+      // A corrected home re-keys the cached base coordinates.
+      delete w.baseLat; delete w.baseLng; delete w.baseGeoFor;
+    }
     // v41: the Team can REMOVE a worker's profile photo (e.g. an
     // unprofessional one) — body photo: null clears it. Setting a photo
     // is the worker's own action in his profile editor, never the admin's.
     if (b.photo === null) { w.profile = w.profile || {}; delete w.profile.photo; }
-    { const parts = []; if (b.status) parts.push('status ' + b.status); if (b.workerClass) parts.push('class ' + b.workerClass); if (b.skillRanks) parts.push('skill ranks'); if (b.tradeVerified) parts.push('verified skills'); if (b.photo === null) parts.push('photo removed'); if (b.email || b.name || b.profile) parts.push('profile edit'); audit(user, 'worker.update', w.id, parts.join(' · ') || 'update'); }
-    save(); return send(res, 200, { worker: pubUser(w) });
+    { const parts = []; if (b.status) parts.push('status ' + b.status); if (b.workerClass) parts.push('class ' + b.workerClass); if (b.skillRanks) parts.push('skill ranks'); if (b.tradeVerified) parts.push('verified skills'); if (b.photo === null) parts.push('photo removed'); if (b.email || b.name || b.profile) parts.push('profile edit'); if (b.homeAddress !== undefined || b.homeCity !== undefined || b.homeZip !== undefined) parts.push('home address edit'); audit(user, 'worker.update', w.id, parts.join(' · ') || 'update'); }
+    save(); return send(res, 200, { worker: Object.assign(pubUser(w), workerHomeOf(w)) }); // admin-only response (v127 home fields)
   }
   if (workerMatch && req.method === 'DELETE') {
     if (!requireRole(user, ['admin'], res)) return;

@@ -38,7 +38,7 @@ const scriptBlocks = [appJsSrc, ...[...shellSrc.matchAll(/<script>([\s\S]*?)<\/s
 let allParse = true;
 for (const b of scriptBlocks) { try { new vm.Script(b); } catch (e) { allParse = false; console.log('script parse error:', e.message); } }
 t('static: all index.html script blocks parse', allParse && scriptBlocks.length >= 2);
-t('static: SW cache is ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+t('static: SW cache is ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 t('static v92: Bing Webmaster Tools verification meta (msvalidate.01) present in index.html head — repo-carried, no DNS change, survives deploys', htmlSrc.includes('<meta name="msvalidate.01" content="CA95D6E2EB6DDA53B4F4B72A8D883928" />'));
 t('static v93: BingSiteAuth.xml lives in app/public carrying the exact verification key (XML file method; the v92 meta tag stays as belt-and-suspenders)',
   fs.existsSync(path.join(APP_DIR, 'public', 'BingSiteAuth.xml')) &&
@@ -248,8 +248,8 @@ const c1Login = await req('POST', '/api/login', { body: { email: 'c1@t.local', p
 const c2Login = await req('POST', '/api/login', { body: { email: 'c2@t.local', password: 'custpass2' } });
 const C1 = c1Login.j.token, C1COOKIE = c1Login.cookie, C2COOKIE = c2Login.cookie;
 
-const w1 = await req('POST', '/api/signup', { body: { name: 'Worker One', email: 'w1@t.local', phone: '(707) 555-0201', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
-const w2 = await req('POST', '/api/signup', { body: { name: 'Worker Two', email: 'w2@t.local', phone: '(707) 555-0202', password: 'workpass2', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: [] } } });
+const w1 = await req('POST', '/api/signup', { body: { name: 'Worker One', email: 'w1@t.local', phone: '(707) 555-0201', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+const w2 = await req('POST', '/api/signup', { body: { name: 'Worker Two', email: 'w2@t.local', phone: '(707) 555-0202', password: 'workpass2', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: [] } } });
 t('worker signups start on review', w1.status === 201 && w1.j.user.status === 'review' && w2.status === 201);
 const w1Id = w1.j.user.id, w2Id = w2.j.user.id;
 const act1 = await req('PATCH', '/api/workers/' + w1Id, { token: A, body: { status: 'active' } });
@@ -258,6 +258,39 @@ t('admin activates workers', act1.status === 200 && act2.status === 200);
 const w1Login = await req('POST', '/api/login', { body: { email: 'w1@t.local', password: 'workpass1' } });
 const w2Login = await req('POST', '/api/login', { body: { email: 'w2@t.local', password: 'workpass2' } });
 let W1 = w1Login.j.token; const W1COOKIE = w1Login.cookie, W2 = w2Login.j.token;
+
+// ---------------- v127: exact home address on the technician application ----------------
+const homeNoAddr = await req('POST', '/api/signup', { body: { name: 'No Home Worker', email: 'nohome127@t.local', phone: '(707) 555-0127', password: 'workpass127', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield' } } });
+t('v127: worker application WITHOUT exact home address is refused (400 HOME_ADDRESS_REQUIRED)', homeNoAddr.status === 400 && homeNoAddr.j.code === 'HOME_ADDRESS_REQUIRED');
+const homeBadZip = await req('POST', '/api/signup', { body: { name: 'Bad Zip Worker', email: 'badzip127@t.local', phone: '(707) 555-0128', password: 'workpass127', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', homeAddress: '9 Elm St', homeCity: 'Fairfield', homeZip: '9453' } } });
+t('v127: worker application with a malformed home ZIP is refused (400)', homeBadZip.status === 400 && homeBadZip.j.code === 'HOME_ADDRESS_REQUIRED');
+const homeW = await req('POST', '/api/signup', { body: { name: 'Home Addr Worker', email: 'home127@t.local', phone: '(707) 555-0129', password: 'workpass127', role: 'worker', workerClass: 'ayudante', profile: { city: 'Vacaville', areas: 'Vacaville', homeAddress: '742 Exact Home Ln, Apt 3', homeCity: 'Vacaville', homeZip: '95687' } } });
+t('v127: worker application WITH exact home address is accepted (201, on review)', homeW.status === 201 && homeW.j.user.status === 'review');
+t('v127 privacy: the signup response itself carries NO home address (not in user, not in profile)', !JSON.stringify(homeW.j).includes('742 Exact Home Ln') && !('homeAddress' in homeW.j.user) && !('homeAddress' in (homeW.j.user.profile || {})) && !('homeZip' in (homeW.j.user.profile || {})));
+const homeLogin = await req('POST', '/api/login', { body: { email: 'home127@t.local', password: 'workpass127' } });
+const homeMe = await req('GET', '/api/me', { token: homeLogin.j.token });
+t('v127 privacy: the worker-facing /api/me payload never carries his exact home address', homeMe.status === 200 && !JSON.stringify(homeMe.j).includes('742 Exact Home Ln') && !JSON.stringify(homeMe.j).includes('95687'));
+const admWorkers127 = await req('GET', '/api/workers', { token: A });
+const homeRow127 = (admWorkers127.j.workers || []).find(w => w.email === 'home127@t.local') || {};
+t('v127 admin: /api/workers (admin-only) shows the exact home address + city + ZIP', admWorkers127.status === 200 && homeRow127.homeAddress === '742 Exact Home Ln, Apt 3' && homeRow127.homeCity === 'Vacaville' && homeRow127.homeZip === '95687');
+const custWorkers127 = await req('GET', '/api/workers', { token: C1 });
+const workWorkers127 = await req('GET', '/api/workers', { token: homeLogin.j.token });
+t('v127 privacy: customers and workers cannot read the admin workers list (403 both)', custWorkers127.status === 403 && workWorkers127.status === 403);
+await req('PATCH', '/api/workers/' + homeRow127.id, { token: A, body: { status: 'active' } });
+const cand127 = await req('GET', '/api/admin/worker-candidates?service=Plumbing', { token: A });
+const candRow127 = ((cand127.j && cand127.j.candidates) || []).find(c => c.id === homeRow127.id) || {};
+t('v127 dispatch: admin candidates carry the home ZIP for proximity (street stays off the picker)', cand127.status === 200 && candRow127.homeZip === '95687' && !JSON.stringify(cand127.j).includes('742 Exact Home Ln'));
+const homeClear127 = await req('PATCH', '/api/workers/' + homeRow127.id, { token: A, body: { homeAddress: '', homeCity: '', homeZip: '' } });
+const admWorkers127b = await req('GET', '/api/workers', { token: A });
+const clearedRow127 = (admWorkers127b.j.workers || []).find(w => w.id === homeRow127.id) || {};
+t('v127 legacy flag data: a worker with no home address on file reads back empty (admin card flags it)', homeClear127.status === 200 && !clearedRow127.homeAddress && !clearedRow127.homeZip);
+const homeBadPatch127 = await req('PATCH', '/api/workers/' + homeRow127.id, { token: A, body: { homeZip: 'abc' } });
+t('v127 admin edit: a malformed home ZIP is rejected (400 HOME_ZIP_INVALID)', homeBadPatch127.status === 400 && homeBadPatch127.j.code === 'HOME_ZIP_INVALID');
+const homeFix127 = await req('PATCH', '/api/workers/' + homeRow127.id, { token: A, body: { homeAddress: '742 Exact Home Ln, Apt 3', homeCity: 'Vacaville', homeZip: '95687' } });
+t('v127 admin edit: the Team can set/correct the exact home address (existing workers)', homeFix127.status === 200 && homeFix127.j.worker.homeAddress === '742 Exact Home Ln, Apt 3' && homeFix127.j.worker.homeZip === '95687');
+t('v127 statics: application form has street + ZIP fields, bilingual labels, privacy note and blocking validation', shellSrc.includes('id="wHomeStreet"') && shellSrc.includes('id="wHomeZip"') && shellSrc.includes('data-w="homePrivacyNote"') && appJsSrc.includes("homeStreetLabel: 'Exact home address") && appJsSrc.includes('Dirección exacta de tu casa') && appJsSrc.includes("showErr(WT('homeAddressRequired'))") && appJsSrc.includes("showErr(WT('homeZipInvalid'))") && appJsSrc.includes('homeAddress:document.getElementById'));
+t('v127 statics: admin card shows exact home + no-address flag; server stores Team-only and matcher bases on home ZIP/city (street never geocoded)', appJsSrc.includes('No home address on file') && appJsSrc.includes('Home (Team only)') && serverSrc.includes('function cleanWorkerHome(') && serverSrc.includes('function workerHomeOf(') && serverSrc.includes('HOME_ADDRESS_REQUIRED') && serverSrc.includes('const home127 = workerHomeOf(w);'));
+t('v127 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 
 const badLogin = await req('POST', '/api/login', { body: { email: 'c1@t.local', password: 'wrong' } });
 t('login wrong password: 401', badLogin.status === 401);
@@ -1395,9 +1428,9 @@ t('v42 confirmation: making another request resets to step 1', run('wzState.step
 // ---------------- v40 area captains ----------------
 t('static v40: server has the captain system (seed areas, 5% override, ledger, endpoints)', serverSrc.includes('CAPTAIN_OVERRIDE_RATE = 0.05') && serverSrc.includes("p === '/api/admin/captains'") && serverSrc.includes("p === '/api/me/captain'") && serverSrc.includes('function accrueCaptainOverride(') && serverSrc.includes('db.captainLedger'));
 t('static v40: client has the Capitanes admin section + Mi área worker section', htmlSrc.includes('id="adminCaptains"') && htmlSrc.includes('id="workerCaptain"') && htmlSrc.includes('loadAdminCaptains') && htmlSrc.includes('loadCaptainArea') && htmlSrc.includes("areaTitle: 'Mi área'") && htmlSrc.includes("areaTitle: 'My area'"));
-const capW = await req('POST', '/api/signup', { body: { name: 'Cap Walter', email: 'capw@t.local', phone: '(707) 555-0301', password: 'cappass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Vacaville', areas: 'Vacaville', skills: ['Plumbing'] } } });
-const techW = await req('POST', '/api/signup', { body: { name: 'Tech Tony', email: 'techt@t.local', phone: '(707) 555-0302', password: 'techpass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Vacaville', areas: 'Vacaville', skills: ['Electrical'] } } });
-const revW = await req('POST', '/api/signup', { body: { name: 'Review Rita', email: 'revr@t.local', phone: '(707) 555-0303', password: 'revpass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Napa', areas: 'Napa', skills: [] } } });
+const capW = await req('POST', '/api/signup', { body: { name: 'Cap Walter', email: 'capw@t.local', phone: '(707) 555-0301', password: 'cappass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Vacaville', homeZip: '94533', city: 'Vacaville', areas: 'Vacaville', skills: ['Plumbing'] } } });
+const techW = await req('POST', '/api/signup', { body: { name: 'Tech Tony', email: 'techt@t.local', phone: '(707) 555-0302', password: 'techpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Vacaville', homeZip: '94533', city: 'Vacaville', areas: 'Vacaville', skills: ['Electrical'] } } });
+const revW = await req('POST', '/api/signup', { body: { name: 'Review Rita', email: 'revr@t.local', phone: '(707) 555-0303', password: 'revpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Napa', homeZip: '94533', city: 'Napa', areas: 'Napa', skills: [] } } });
 t('v40 captains: worker signups 201', capW.status === 201 && techW.status === 201 && revW.status === 201);
 const capWid = capW.j.user.id, techWid = techW.j.user.id, revWid = revW.j.user.id;
 await req('PATCH', '/api/workers/' + capWid, { token: A, body: { status: 'active' } });
@@ -1501,7 +1534,7 @@ t('static v41: server has trade skills + worker self-service + candidates + mone
 t('static v41: direct offers email the one worker via the job_direct_offer template', serverSrc.includes("type === 'job_direct_offer'") && serverSrc.includes("fireAutomation('job_direct_offer'"));
 t('static v41: client has Mis oficios, Mi dinero, the skill banner and the dispatch picker', htmlSrc.includes("tradesTitle: 'Mis oficios'") && htmlSrc.includes("moneyTitle: 'Mi dinero'") && htmlSrc.includes('id="workerSkillBanner"') && htmlSrc.includes("skillBannerTitle: '⚠️ Califica tus oficios'") && htmlSrc.includes('id="jWorker"') && htmlSrc.includes('refreshJobCandidates') && htmlSrc.includes('workerTradesHtml'));
 // Signup WITH the 7 boxes filled (new-model account).
-const w41 = await req('POST', '/api/signup', { body: { name: 'Trades Tara', email: 'w41@t.local', phone: '(707) 555-0411', password: 'workpass41', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'], tradeSkills: { plumbing: { level: 4, tools: true }, handyman: { level: 3, tools: false } } } } });
+const w41 = await req('POST', '/api/signup', { body: { name: 'Trades Tara', email: 'w41@t.local', phone: '(707) 555-0411', password: 'workpass41', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'], tradeSkills: { plumbing: { level: 4, tools: true }, handyman: { level: 3, tools: false } } } } });
 t('v41 trades: signup stores the trade boxes (level + tools, effective = self)', w41.status === 201 && w41.j.user.tradeSkills.plumbing.level === 4 && w41.j.user.tradeSkills.plumbing.tools === true && w41.j.user.tradeSkills.plumbing.effective === 4 && w41.j.user.tradeSkills.carpentry === null && w41.j.user.skillsRated === 2);
 const w41Id = w41.j.user.id;
 await req('PATCH', '/api/workers/' + w41Id, { token: A, body: { status: 'active' } });
@@ -2033,7 +2066,7 @@ t('v25 B2: cancelled membership — proposals stay visible, flagged with the mem
 
 // ---- B1: worker yard flow (app2) ----
 async function mkWorker2(email, phone, password) {
-  const su = await req2('POST', '/api/signup', { body: { name: 'Worker ' + email, email, phone, password, role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Landscaping / yard'] } } });
+  const su = await req2('POST', '/api/signup', { body: { name: 'Worker ' + email, email, phone, password, role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Landscaping / yard'] } } });
   return su.j.user.id;
 }
 const wAId = await mkWorker2('wa@t.local', '(707) 555-0401', 'workpassA');
@@ -2294,7 +2327,7 @@ t('v26 delete: other users can still log in', m1Login.status === 200 && !!m1Logi
 
 // ---------------- v29/v30: Stripe Connect worker payouts (app2, mock Stripe) ----------------
 async function mkConnectWorker2(email, phone, pw) {
-  const su = await req2('POST', '/api/signup', { body: { name: 'Worker ' + email, email, phone, password: pw, role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const su = await req2('POST', '/api/signup', { body: { name: 'Worker ' + email, email, phone, password: pw, role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const li = await req2('POST', '/api/login', { body: { email, password: pw } });
   await req2('PATCH', '/api/workers/' + su.j.user.id, { token: A2, body: { status: 'active' } });
   return { id: su.j.user.id, token: li.j.token };
@@ -2419,7 +2452,7 @@ let j7paid = null; for (let i = 0; i < 14; i++) { j7paid = await adminJob2(gateJ
 t('v80.8 (b3): the held payout releases once the worker connects Stripe', !!j7paid && j7paid.payoutStatus === 'paid' && !!j7paid.payoutTransferId);
 // (d) Phone guard: applying without a phone is fine (review), but
 //     ACTIVATION is refused until a number is on file.
-const noPhone = await req2('POST', '/api/signup', { body: { name: 'No Phone Worker', email: 'nophone@t.local', phone: '', password: 'workpass8', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield' } } });
+const noPhone = await req2('POST', '/api/signup', { body: { name: 'No Phone Worker', email: 'nophone@t.local', phone: '', password: 'workpass8', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield' } } });
 t('v75 phone setup: a phoneless worker can still apply (lands on review)', noPhone.status === 201 && noPhone.j.user.status === 'review');
 const noPhoneAct = await req2('PATCH', '/api/workers/' + noPhone.j.user.id, { token: A2, body: { status: 'active' } });
 t('v75 phone: activation without a phone is refused PHONE_REQUIRED', noPhoneAct.status === 400 && noPhoneAct.j.code === 'PHONE_REQUIRED');
@@ -2431,10 +2464,10 @@ t('v75 phone: phone + activation in ONE patch succeeds', phoneFix.status === 200
 // (e) Availability checkboxes round-trip: the structured payload lands
 //     cleaned on the record; the free-text history stays untouched; an
 //     old payload without the object defaults cleanly.
-const avSign = await req2('POST', '/api/signup', { body: { name: 'Avail Worker', email: 'avail@t.local', phone: '(707) 555-0209', password: 'workpass9', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', availability: 'Mon Wed Fri · morning · on-demand OK' }, availability: { preset: 'custom', days: [5, 1, 3], shifts: ['morning', 'bogus'], onDemand: true } } });
+const avSign = await req2('POST', '/api/signup', { body: { name: 'Avail Worker', email: 'avail@t.local', phone: '(707) 555-0209', password: 'workpass9', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', availability: 'Mon Wed Fri · morning · on-demand OK' }, availability: { preset: 'custom', days: [5, 1, 3], shifts: ['morning', 'bogus'], onDemand: true } } });
 t('v75 availability: checkbox payload lands structured (days sorted, bogus shift dropped)', avSign.status === 201 && !!avSign.j.user.availability && JSON.stringify(avSign.j.user.availability.days) === '[1,3,5]' && JSON.stringify(avSign.j.user.availability.shifts) === '["morning"]' && avSign.j.user.availability.onDemand === true && avSign.j.user.availability.preset === 'custom');
 t('v75 availability: the free-text profile history is untouched', !!avSign.j.user.profile && avSign.j.user.profile.availability === 'Mon Wed Fri · morning · on-demand OK');
-const avOld = await req2('POST', '/api/signup', { body: { name: 'Legacy Worker', email: 'legacy@t.local', phone: '(707) 555-0210', password: 'workpass0', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', availability: 'Weekends' } } });
+const avOld = await req2('POST', '/api/signup', { body: { name: 'Legacy Worker', email: 'legacy@t.local', phone: '(707) 555-0210', password: 'workpass0', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', availability: 'Weekends' } } });
 t('v75 availability: an old payload (no availability object) defaults cleanly', avOld.status === 201 && !!avOld.j.user.availability && avOld.j.user.availability.preset === 'anytime' && avOld.j.user.availability.onDemand === false && JSON.stringify(avOld.j.user.availability.shifts) === '[]');
 
 // ---------------- v24 A3: receipt email on capture ----------------
@@ -3275,7 +3308,7 @@ await fetch('http://127.0.0.1:8981/__fail', { method: 'POST', body: 'false' });
     return (al.j.entries || []).find(e => e.action === action && e.target === target);
   }
   async function mkWorker36(name, email) {
-    const su = await req2('POST', '/api/signup', { body: { name, email, phone: '(707) 555-0400', password: 'workpass36', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+    const su = await req2('POST', '/api/signup', { body: { name, email, phone: '(707) 555-0400', password: 'workpass36', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
     return su.j.user.id;
   }
   // (d) the existing activation email is unaffected by the new removal hook
@@ -3337,7 +3370,7 @@ await fetch('http://127.0.0.1:8981/__fail', { method: 'POST', body: 'false' });
 {
   const adm41 = await req2('POST', '/api/login', { body: { email: 'admin2@t.local', password: 'adminpass1' } });
   const A41 = adm41.j.token;
-  const dan = await req2('POST', '/api/signup', { body: { name: 'Direct Dan', email: 'direct@t.local', phone: '(707) 555-0141', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const dan = await req2('POST', '/api/signup', { body: { name: 'Direct Dan', email: 'direct@t.local', phone: '(707) 555-0141', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const danId = dan.j.user.id;
   await req2('PATCH', '/api/workers/' + danId, { token: A41, body: { status: 'active' } });
   const directMailFor = async (frag) => (await mockEmails()).filter(e => String(e.subject || '').includes('Direct job offer') && String(e.subject || '').includes(frag));
@@ -4392,7 +4425,7 @@ t('static v72 P-1/P-2: branded bilingual payment-result pages + UA-ordered insta
   const capSlice = serverSrc.slice(serverSrc.indexOf("p === '/api/me/captain'"), serverSrc.indexOf("p === '/api/me/captain'") + 1600);
   t('v79 P0-1 static: captain notification names only the override; /api/me/captain entries carry NO charged total', serverSrc.includes('Captain override accrued:') && !serverSrc.includes('of the job total charged') && !capSlice.includes('charged:'));
   // --- P0-2: role enforcement, server side ---
-  const w79 = await req2('POST', '/api/signup', { body: { name: 'Worker 79', email: 'w79@t.local', phone: '(707) 555-0133', password: 'workpass79', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const w79 = await req2('POST', '/api/signup', { body: { name: 'Worker 79', email: 'w79@t.local', phone: '(707) 555-0133', password: 'workpass79', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const wTok79 = w79.j.token;
   const openCart79 = await req2('POST', '/api/admin/carts', { token: A79, body: { items: [{ serviceId: 'tv-mounting', name: 'TV Mounting (up to 65")', qty: 1, unitPrice: 125 }] } });
   const cid79 = openCart79.j.cart.id;
@@ -4503,7 +4536,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
   await req2('PATCH', '/api/requests/' + rqNotif.j.request.id, { token: A80, body: { estimate: { items: [{ description: 'Faucet swap — labor', qty: 1, unitPrice: 125, type: 'labor' }] } } });
   const notifsC = await req2('GET', '/api/notifications', { token: suNotif.j.token });
   t('v80 targets: the estimate notification carries the exact target /estimate/<id>', notifsC.j.notifications.some(n => n.target === '/estimate/' + rqNotif.j.request.id));
-  const suWork = await req2('POST', '/api/signup', { body: { name: 'Worker Wally', email: 'wally@t.local', phone: '(707) 555-0144', password: 'wallypass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const suWork = await req2('POST', '/api/signup', { body: { name: 'Worker Wally', email: 'wally@t.local', phone: '(707) 555-0144', password: 'wallypass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   await req2('PATCH', '/api/workers/' + suWork.j.user.id, { token: A80, body: { status: 'active' } });
   const jobW = await req2('POST', '/api/jobs', { token: A80, body: { service: 'Gate fix', city: 'Fairfield', when: 'Today', payOffer: 100, customerPrice: 150, customerName: 'Some Customer', customerPhone: '(707) 555-0999', address: '7 Elm St, Fairfield, CA', assignedWorkerId: suWork.j.user.id, silent: true } });
   const notifsW = await req2('GET', '/api/notifications', { token: suWork.j.token });
@@ -4646,7 +4679,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
     return fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: raw });
   };
   // --- statics ---
-  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v125)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v127)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v127'"));
   t('static v80.1 server: hosted endpoints + both session kinds + the shared hosted settle exist', serverSrc.includes("p === '/api/cart/checkout-hosted'") && serverSrc.includes("p === '/api/cart/checkout-hosted-confirm'") && serverSrc.includes("kind === 'cart-checkout-hosted'") && serverSrc.includes("kind === 'cart-checkout-join'") && serverSrc.includes('function settleHostedCartSession('));
   t('static v80.1 SPA: the failure box carries the hosted door + the stage ref (CFG/JS/INIT) and the config fetch has a hard timeout', htmlSrc.includes("api('/api/cart/checkout-hosted'") && htmlSrc.includes('Pagar en la página segura de Stripe') && htmlSrc.includes('cartStripeFailStage') && htmlSrc.includes('ref: ') && htmlSrc.includes('function cartConfigFetch(') && htmlSrc.includes('config timeout'));
   // --- hosted PAY: session for the deposit, NO order before verify, settle via hosted-confirm, exactly once ---
@@ -4674,7 +4707,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
   const h2Order = (await admReqs801()).find(r => r.menuOrder && r.menuOrder.checkoutId === h2.j.checkoutId);
   t('v80.1 hosted webhook: checkout.session.completed settles the DEPOSIT order when the hosted return never lands', whSRes.status === 200 && !!h2Order && h2Order.payment.status === 'deposit' && h2Order.payment.amountCents === 12400);
   // --- worker refusal (v79 P0-2 guard family) ---
-  const w801 = await req2('POST', '/api/signup', { body: { name: 'Worker 801', email: 'w801@t.local', phone: '(707) 555-0141', password: 'workpass801', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const w801 = await req2('POST', '/api/signup', { body: { name: 'Worker 801', email: 'w801@t.local', phone: '(707) 555-0141', password: 'workpass801', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const wHosted = await req2('POST', '/api/cart/checkout-hosted', { token: w801.j.token, body: { address: '1 W St', items: items801 } });
   t('v80.1 hosted: a WORKER session is refused (403 WORKER_BLOCKED)', wHosted.status === 403 && wHosted.j.code === 'WORKER_BLOCKED');
   // --- JOIN, FIRST-CLASS (Gabriel 23:12): ONE session = trial subscription + deposit; settle = membership active + DEPOSIT order at MEMBER totals ---
@@ -5451,7 +5484,7 @@ t('v80.6 server: the second call inside the TTL answers from cache (cached:true 
   const tA808 = await req2('POST', '/api/signup', { body: { name: 'Test A', email: 'test808a@t.local', phone: '(707) 555-0811', password: 'password123', role: 'customer' } });
   await req2('POST', '/api/signup', { body: { name: 'Test B', email: 'test808b@t.local', phone: '(707) 555-0812', password: 'password123', role: 'customer' } });
   await req2('POST', '/api/signup', { body: { name: 'Keep Me', email: 'keep808@t.local', phone: '(707) 555-0813', password: 'password123', role: 'customer' } });
-  await req2('POST', '/api/signup', { body: { name: 'Worker Keep', email: 'worker808@t.local', phone: '(707) 555-0814', password: 'password123', role: 'worker', workerClass: 'tecnico' } });
+  await req2('POST', '/api/signup', { body: { name: 'Worker Keep', email: 'worker808@t.local', phone: '(707) 555-0814', password: 'password123', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield' } } });
   const purgeCart808 = await req2('POST', '/api/admin/carts', { token: A808, body: { items: [{ serviceId: 'oil-change', name: 'Oil Change', qty: 1, unitPrice: 75 }] } });
   await req2('POST', '/api/admin/carts/' + purgeCart808.j.cart.id + '/cancel', { token: A808, body: {} });
   const liveCart808 = await req2('POST', '/api/admin/carts', { token: A808, body: { items: [{ serviceId: 'oil-change', name: 'Oil Change', qty: 1, unitPrice: 75 }] } });
@@ -5748,7 +5781,8 @@ const adm3 = await req3('POST', '/api/setup-admin', { body: { name: 'Team Admin'
 const A3 = (await req3('POST', '/api/login', { body: { email: 'admin3@t.local', password: 'adminpass1' } })).j.token;
 t('v80.11 app3: admin ready', adm3.status === 201 && !!A3);
 async function mkWorker3(email, name, phone, city, areas) {
-  const su = await req3('POST', '/api/signup', { body: { name, email, phone, password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { city, areas, skills: ['Plumbing'] } } });
+  const su = await req3('POST', '/api/signup', { body: { name, email, phone, password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: city || 'Fairfield', homeZip: '94533', city, areas, skills: ['Plumbing'] } } });
+  if (!city) await req3('PATCH', '/api/workers/' + su.j.user.id, { token: A3, body: { homeAddress: '', homeCity: '', homeZip: '' } }); // v127: legacy no-base shape — applied before home address was required
   await req3('PATCH', '/api/workers/' + su.j.user.id, { token: A3, body: { status: 'active' } });
   const li = await req3('POST', '/api/login', { body: { email, password: 'workpass1' } });
   return { id: su.j.user.id, token: li.j.token };
@@ -6296,7 +6330,7 @@ t('v80.15 app4: the SEGUIMIENTO instance boots', await waitUp4());
 await req4('POST', '/api/setup-admin', { body: { name: 'Team Admin', email: 'admin4@t.local', phone: '(707) 555-0000', password: 'adminpass1' } });
 const A4 = (await req4('POST', '/api/login', { body: { email: 'admin4@t.local', password: 'adminpass1' } })).j.token;
 const ADM4ID = (await req4('GET', '/api/me', { token: A4 })).j.user.id;
-const wsu815 = await req4('POST', '/api/signup', { body: { name: 'Seller 815', email: 'seller815@t.local', phone: '(707) 555-0815', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+const wsu815 = await req4('POST', '/api/signup', { body: { name: 'Seller 815', email: 'seller815@t.local', phone: '(707) 555-0815', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
 const W815ID = wsu815.j.user.id;
 const csu815 = await req4('POST', '/api/signup', { body: { name: 'Review Rita', email: 'v815-review@t.local', phone: '(707) 555-0816', password: 'custpass1', role: 'customer', serviceAddress: '1 Main St, Fairfield, CA' } });
 const CUST815ID = csu815.j.user.id;
@@ -6715,7 +6749,7 @@ t('v80.19 toggle rail: POST /api/me/lang flips the saved preference, junk values
 const suPlain819 = await req5('POST', '/api/signup', { body: { name: 'Plain Pat', email: 'v819-plain@t.local', phone: '(707) 555-1820', password: 'custpass1', role: 'customer', serviceAddress: '2 Main St, Fairfield, CA' } });
 t('v80.19 signup: no language in the body -> NO preference saved (null, never guessed)', suPlain819.status === 201 && (suPlain819.j.user.lang === null || suPlain819.j.user.lang === undefined));
 // --- worker activation email follows the worker's saved language ---
-const wsu819 = await req5('POST', '/api/signup', { body: { name: 'Tomás Técnico', email: 'v819-worker@t.local', phone: '(707) 555-1821', password: 'workpass1', role: 'worker', workerClass: 'tecnico', lang: 'es', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+const wsu819 = await req5('POST', '/api/signup', { body: { name: 'Tomás Técnico', email: 'v819-worker@t.local', phone: '(707) 555-1821', password: 'workpass1', role: 'worker', workerClass: 'tecnico', lang: 'es', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
 const W819ID = wsu819.j.user.id;
 await req5('PATCH', '/api/workers/' + W819ID, { token: A5, body: { status: 'active' } });
 const bySubj819 = async (s) => (await mockEmails()).filter(e => (e.subject || '') === s);
@@ -7167,7 +7201,7 @@ t('v121 trial email REMOVED: the es trial member inside the old window gets NOTH
   const m26Notifs0 = await req2('GET', '/api/notifications', { token: m26.token });
   t('v80.26 P1-4: a legacy route-string target is stored as structured data too (welcome -> targetType membership, route #memberships)',
     (m26Notifs0.j.notifications || []).some(n => n.type === 'membership' && n.target === '#memberships' && n.targetType === 'membership' && n.targetId === ''));
-  const wSu26 = await req2('POST', '/api/signup', { body: { name: 'Tomas Yardtech', email: 'tomas26@t.local', phone: '(707) 555-0427', password: 'workpass26', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Landscaping / yard'] } } });
+  const wSu26 = await req2('POST', '/api/signup', { body: { name: 'Tomas Yardtech', email: 'tomas26@t.local', phone: '(707) 555-0427', password: 'workpass26', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Landscaping / yard'] } } });
   const W26ID = wSu26.j.user.id;
   await req2('PATCH', '/api/workers/' + W26ID, { token: A2, body: { status: 'active' } });
   const W26 = (await req2('POST', '/api/login', { body: { email: 'tomas26@t.local', password: 'workpass26' } })).j.token;
@@ -7632,7 +7666,7 @@ const suC81 = await req8('POST', '/api/signup', { body: { name: 'Marisol Vega', 
 const C81 = (await req8('POST', '/api/login', { body: { email: 'marisol81@t.local', password: 'custpass81' } })).j.token;
 const suD81 = await req8('POST', '/api/signup', { body: { name: 'Other Person', email: 'other81@t.local', phone: '(707) 555-0182', password: 'custpass81', role: 'customer' } });
 const D81 = (await req8('POST', '/api/login', { body: { email: 'other81@t.local', password: 'custpass81' } })).j.token;
-const suW81 = await req8('POST', '/api/signup', { body: { name: 'Tech Tim', email: 'tim81@t.local', phone: '(707) 555-0281', password: 'workpass81', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Handyman'] } } });
+const suW81 = await req8('POST', '/api/signup', { body: { name: 'Tech Tim', email: 'tim81@t.local', phone: '(707) 555-0281', password: 'workpass81', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Handyman'] } } });
 await req8('PATCH', '/api/workers/' + suW81.j.user.id, { token: A81, body: { status: 'active' } });
 const W81 = (await req8('POST', '/api/login', { body: { email: 'tim81@t.local', password: 'workpass81' } })).j.token;
 t('v81 setup: admin + two customers + one active tech', !!A81 && !!C81 && !!D81 && !!W81);
@@ -7825,7 +7859,7 @@ try { child4.kill('SIGTERM'); } catch (e) {}
   const conf82 = await req2('POST', '/api/stripe/homecare-confirm', { token: m82.token, body: {} });
   const qMem82 = await req2('POST', '/api/cart/quote', { token: m82.token, body: { items: [{ serviceId: 'fuel-pump-tank-drop', qty: 1, addons: [] }, { serviceId: 'alternator-difficult', qty: 1, addons: [] }, { serviceId: 'spark-plug-v6v8', qty: 1, addons: [] }] } });
   t('v82: a verified member pays the −20% member total on ALL three new flat lines ($915 list -> $732 due)', conf82.status === 200 && qMem82.status === 200 && qMem82.j.member === true && qMem82.j.totals.list === 915 && qMem82.j.totals.due === 732);
-  const wsu82 = await req2('POST', '/api/signup', { body: { name: 'V82 Worker', email: 'v82w@t.local', phone: '(707) 555-0183', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Mechanic'] } } });
+  const wsu82 = await req2('POST', '/api/signup', { body: { name: 'V82 Worker', email: 'v82w@t.local', phone: '(707) 555-0183', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Mechanic'] } } });
   await req2('PATCH', '/api/workers/' + wsu82.j.user.id, { token: A82, body: { status: 'active' } });
   const wli82 = await req2('POST', '/api/login', { body: { email: 'v82w@t.local', password: 'workpass1' } });
   const sm82 = await req2('GET', '/api/worker/sales-menu', { token: wli82.j.token });
@@ -7892,14 +7926,14 @@ try { child4.kill('SIGTERM'); } catch (e) {}
     doorA.status === 302 && (doorA.headers.get('location') || '') === '/#worker?class=ayudante' && doorTech.status === 302 && (doorTech.headers.get('location') || '') === '/#worker');
 
   // signup: class required + validated + stored + returned via pubUser
-  const noClass84 = await req2('POST', '/api/signup', { body: { name: 'No Class Ned', email: 'noclass84@t.local', phone: '(707) 555-8400', password: 'workpass1', role: 'worker', profile: { city: 'Fairfield' } } });
+  const noClass84 = await req2('POST', '/api/signup', { body: { name: 'No Class Ned', email: 'noclass84@t.local', phone: '(707) 555-8400', password: 'workpass1', role: 'worker', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield' } } });
   t('v84: a worker signup WITHOUT workerClass is rejected (400 WORKER_CLASS_REQUIRED)', noClass84.status === 400 && noClass84.j.code === 'WORKER_CLASS_REQUIRED');
-  const badClass84 = await req2('POST', '/api/signup', { body: { name: 'Boss Man', email: 'boss84@t.local', phone: '(707) 555-8401', password: 'workpass1', role: 'worker', workerClass: 'boss', profile: { city: 'Fairfield' } } });
+  const badClass84 = await req2('POST', '/api/signup', { body: { name: 'Boss Man', email: 'boss84@t.local', phone: '(707) 555-8401', password: 'workpass1', role: 'worker', workerClass: 'boss', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield' } } });
   t('v84: a worker signup with an invalid class is rejected (400)', badClass84.status === 400 && badClass84.j.code === 'WORKER_CLASS_REQUIRED');
-  const tec84 = await req2('POST', '/api/signup', { body: { name: 'Tec Tito', email: 'tec84@t.local', phone: '(707) 555-8402', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', primaryTrade: 'plumbing', ownTools: true, ownTransport: false } } });
+  const tec84 = await req2('POST', '/api/signup', { body: { name: 'Tec Tito', email: 'tec84@t.local', phone: '(707) 555-8402', password: 'workpass1', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', primaryTrade: 'plumbing', ownTools: true, ownTransport: false } } });
   t('v84: a tecnico signup lands On review WITH its class (and the SOLO TÉCNICOS profile fields survive sanitized)',
     tec84.status === 201 && tec84.j.user.workerClass === 'tecnico' && tec84.j.user.status === 'review' && tec84.j.user.profile.primaryTrade === 'plumbing' && tec84.j.user.profile.ownTools === true && tec84.j.user.profile.ownTransport === false);
-  const ayu84 = await req2('POST', '/api/signup', { body: { name: 'Ayudante Ana', email: 'ayu84@t.local', phone: '(707) 555-8403', password: 'workpass1', role: 'worker', workerClass: 'ayudante', profile: { city: 'Napa' } } });
+  const ayu84 = await req2('POST', '/api/signup', { body: { name: 'Ayudante Ana', email: 'ayu84@t.local', phone: '(707) 555-8403', password: 'workpass1', role: 'worker', workerClass: 'ayudante', profile: { homeAddress: '123 Test St', homeCity: 'Napa', homeZip: '94533', city: 'Napa' } } });
   t('v84: an ayudante signup stores + returns ayudante', ayu84.status === 201 && ayu84.j.user.workerClass === 'ayudante');
   const cust84 = await req2('POST', '/api/signup', { body: { name: 'Customer Cora', email: 'cora84@t.local', phone: '(707) 555-8404', password: 'custpass1', role: 'customer' } });
   t('v84: customer signup is untouched by the class rule (201, no class)', cust84.status === 201 && cust84.j.user.workerClass === undefined);
@@ -8046,7 +8080,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const storedW1 = (await req2('GET', '/api/requests', { token: AW1 })).j.requests.find(x => x.id === ((crW1.j.request || {}).id));
   t('v101 w1 ALTA-2: hostile photo payloads (quote/onerror, svg, junk) are dropped at intake; only the structurally valid photo is stored', crW1.status === 201 && !!storedW1 && JSON.stringify(storedW1.photos) === JSON.stringify([validPh]));
 
-  const wkW1 = await req2('POST', '/api/signup', { body: { name: 'W1 Worker', email: 'w1-worker@t.local', phone: '(707) 555-0102', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const wkW1 = await req2('POST', '/api/signup', { body: { name: 'W1 Worker', email: 'w1-worker@t.local', phone: '(707) 555-0102', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const WTW1 = wkW1.j.token;
   const badW1 = await req2('POST', '/api/me/worker-profile', { token: WTW1, body: { photo: hostile } });
   const meBadW1 = await req2('GET', '/api/me', { token: WTW1 });
@@ -8069,7 +8103,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v101 w2 static: no phone-equality ownership remains in the jobs surface', !serverSrc.includes("j.customerPhone.replace(/\\D/g, '') === user.phone.replace") && serverSrc.includes('function customerOwnsJob(j, user)'));
   const admW2 = await req2('POST', '/api/login', { body: { email: 'admin2@t.local', password: 'adminpass1' } });
   const AW2 = admW2.j.token;
-  const wkW2 = await req2('POST', '/api/signup', { body: { name: 'W2 Tech', email: 'w2-tech@t.local', phone: '(707) 555-0200', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const wkW2 = await req2('POST', '/api/signup', { body: { name: 'W2 Tech', email: 'w2-tech@t.local', phone: '(707) 555-0200', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const W2ID = wkW2.j.user.id;
   await req2('PATCH', '/api/workers/' + W2ID, { token: AW2, body: { status: 'active' } });
   // The real customer signs up FIRST with phone P; the Team dispatches a job to that phone.
@@ -8110,7 +8144,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 {
   const admW3 = await req2('POST', '/api/login', { body: { email: 'admin2@t.local', password: 'adminpass1' } });
   const AW3 = admW3.j.token;
-  const wkW3 = await req2('POST', '/api/signup', { body: { name: 'W3 Tech', email: 'w3-tech@t.local', phone: '(707) 555-0161', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
+  const wkW3 = await req2('POST', '/api/signup', { body: { name: 'W3 Tech', email: 'w3-tech@t.local', phone: '(707) 555-0161', password: 'workpass42', role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', city: 'Fairfield', areas: 'Fairfield', skills: ['Plumbing'] } } });
   const W3ID = wkW3.j.user.id;
   await req2('PATCH', '/api/workers/' + W3ID, { token: AW3, body: { status: 'active' } });
   const wl3 = await req2('POST', '/api/login', { body: { email: 'w3-tech@t.local', password: 'workpass42' } });
@@ -8610,7 +8644,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v102 statics: the chat widget ships in the shell (fab + panel) and the client posts to the assistant endpoints', shellSrc.includes('id="assistantPanel"') && shellSrc.includes('id="assistantFab"') && appJsSrc.includes('/api/assistant/message') && appJsSrc.includes('/api/assistant/photo') && appJsSrc.includes('ghsMenuLang'));
   t('v102 statics: the assistant panel is dark brand (never white) with the brand red', appCssSrc.includes('#assistantPanel') && appCssSrc.includes('background:#101013') && appCssSrc.includes('#e42535'));
   t('v102 statics: server assistant prices ONLY from SERVER_MENU via serverMenuTotals + depositSplit (no hardcode)', serverSrc.includes('function assistantQuoteFor') && serverSrc.includes('serverMenuTotals(serviceId') && serverSrc.includes('depositSplit(Math.round(due * 100))'));
-  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v125)', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v127)', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 }
 
 // ---------------- v122: LIGHTS PHOTO-FIRST (Gabriel, 2026-11-27) ----------------
@@ -8641,7 +8675,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   t('v122 statics: server carries the photo-first lights rule and reads the starting prices from SERVER_MENU', serverSrc.includes('lights_photo_quote') && serverSrc.includes('function assistantLightsReply') && serverSrc.includes("SERVER_MENU['holiday-lights']") && serverSrc.includes("SERVER_MENU['holiday-lights-two-story']"));
   t('v122 statics: menu metas state the standard-roofline condition EN+ES (no more flat Book early on lights)', appJsSrc.includes('Standard roofline — steep roofs priced by photo') && appJsSrc.includes('Techo estándar — inclinados se cotizan con foto') && !appJsSrc.includes('Book early') && !appJsSrc.includes('Reserva temprano'));
-  t('v122 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v122 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 }
 
 // ---------------- v105: JUNK PACKAGE (5 new services + /junk-removal + bot routes + IndexNow) ----------------
@@ -8810,7 +8844,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const sitemapWww107 = await fetch(BASE + '/sitemap-www.xml');
   t('v107 robots: /sitemap-www.xml route still serves 200 (door kept, just not advertised in robots.txt)',
     sitemapWww107.status === 200);
-  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v125)', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v127)', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 }
 
 // ---------------- v108: CART RESCUE PANEL ----------------
@@ -8904,7 +8938,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   // --- statics ---
   t('v108 statics: server rescue rows + listing endpoint + manual remind route wired to the existing cart_reminder mechanism', serverSrc.includes('function cartRescueRows()') && serverSrc.includes("p === '/api/admin/cart-rescue'") && serverSrc.includes('cartRemindMatch') && (serverSrc.match(/sendAutomation\('cart_reminder', \{ cart: publicCart\(c\) \}\)/g) || []).length >= 2);
   t('v108 statics: admin rescue section + loader + remind action wired in the client (EN+ES labels)', htmlSrc.includes('id="adminCartRescue"') && appJsSrc.includes('function loadAdminCartRescue(') && appJsSrc.includes('function cartRescueRemind(') && appJsSrc.includes('Cart rescue') && appJsSrc.includes('Rescate de carritos') && appJsSrc.includes('loadAdminCartRescue();'));
-  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v125)', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v127)', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   try { child9.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9104,7 +9138,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
     serverSrc.includes('function cartReminderText(') && serverSrc.includes('textReminder: cartReminderText(c)') && serverSrc.includes('cartRemindTextMatch') && serverSrc.includes("audit(user, 'cart.reminder_text'"));
   t('v110 statics: client Copy-text action + cache + EN/ES labels wired in the rescue panel',
     appJsSrc.includes('function cartRescueText(') && appJsSrc.includes('cartRescueRowsCache') && appJsSrc.includes('Copy text') && appJsSrc.includes('Copiar texto') && appJsSrc.includes('remind-text'));
-  t('v110 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v110 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   try { child10.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9130,7 +9164,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v111 doors: served pages carry the CONFIGURED review link + the photo-estimate deep link (placeholders fully substituted, EN+ES) + the since-2020 footer line', door111.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111.includes('/#estimate') && !door111.includes('%%REVIEW%%') && !door111.includes('%%ESTIMATE%%') && door111.includes('Free photo estimate') && door111.includes('Estimado gratis por foto') && door111.includes('Operating since 2020') && door111b.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111b.includes('/#estimate'));
   t('v111 statics: the shell head no longer loads Stripe.js or Leaflet synchronously, and the lazy injectors own them (Stripe at the payment step, Leaflet JS+CSS at the first map)', !shellSrc.includes('js.stripe.com') && !shellSrc.includes('leaflet') && appJsSrc.includes("if (pk && typeof Stripe === 'undefined') await loadStripeJs();") && appJsSrc.includes('leaflet@1.9.4/dist/leaflet.css') && appJsSrc.includes('ensureLeaflet().then(function (ok)'));
   t('v111 statics: the #estimate deep link is wired (hash consumer -> goFreeEstimate) and the homepage footer explore block links all 20 doors + the reviews link + since-2020', appJsSrc.includes('function checkEstimateHash(') && appJsSrc.includes("location.hash || '') !== '#estimate'") && appJsSrc.includes('checkEstimateHash();') && ['/homecare', '/plus', '/plus2', '/yard', '/junk-removal', '/tree', '/handyman-fairfield', '/handyman-suisun-city', '/handyman-vacaville', '/handyman-vallejo', '/handyman-benicia', '/handyman-napa', '/handyman-concord', '/handyman-antioch', '/carpentry-fairfield', '/electrical-fairfield', '/plumbing-fairfield', '/yard-work-fairfield', '/mobile-mechanic-fairfield'].every(u => appJsSrc.includes('href="' + u + '"') || appJsSrc.includes("'" + u + "'")) && appJsSrc.includes('GOOGLE_REVIEW_URL') && appJsSrc.includes("footSince: 'Operating since 2020'") && appJsSrc.includes("footSince: 'Operando desde 2020'"));
-  t('v111 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v111 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 }
 
 // ---------------- v112: INSTALL PAGE — iOS GUIDED SHEET ----------------
@@ -9145,7 +9179,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v112 statics: the dead scroll-to-bottom fallback is GONE; a promptless tap opens the sheet on iOS and scroll+flashes the visitor own card elsewhere', !instFn112.includes('document.body.scrollHeight') && instFn112.includes('sheet.style.display="block"') && instFn112.includes('getElementById("myCard")') && instFn112.includes('classList.add("flash")'));
   t('v112 statics: non-Safari iOS browsers are detected (CriOS/FxiOS/Edge/in-app) so the sheet can demand Safari first', instFn112.includes('var notSafari=/crios|fxios|edgios|opios|fbav|fban|instagram|micromessenger/i'));
   t('v112 statics: platformCards tags the visitor own (first) card id=myCard in both orders', serverSrc.includes("card(T.iosH, T.iosSteps, 'myCard')") && serverSrc.includes("card(T.androidH, T.androidSteps, 'myCard')"));
-  t('v112 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v112 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   const instIos112 = await (await fetch(BASE + '/instalar', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } })).text();
   t('v112 http: /instalar for an iPhone UA serves the sheet and puts id=myCard on the FIRST card (the iOS one)', instIos112.includes('id="iosSheet"') && instIos112.indexOf('id="myCard"') > -1 && instIos112.indexOf('id="myCard"') < instIos112.indexOf('On Android') && instIos112.includes('On iPhone / iPad (Safari)'));
   const instEs112 = await (await fetch(BASE + '/instalar?lang=es')).text();
@@ -9341,7 +9375,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   // --- statics ---
   t('v124 statics: embedded endpoints + settle helper + PI kind wired in the server', serverSrc.includes('/embedded-checkout') && serverSrc.includes('/embedded-confirm') && serverSrc.includes('function settleCartLinkEmbedded(') && serverSrc.includes('cart-link-embedded') && serverSrc.includes('function supersedeCartLinkEmbedded('));
-  t('v124 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v124 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
 }
 
 
@@ -9505,7 +9539,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v118 statics: server CRM block + endpoints + stages wired', serverSrc.includes("p === '/api/admin/crm'") && serverSrc.includes('function crmFicha(') && serverSrc.includes('function crmCustomers(') && serverSrc.includes("'deposito_pendiente'") && serverSrc.includes("audit(user, 'crm.update'"));
   t('v118 statics: admin Clientes/CRM panel + ficha wired in the client (EN/ES labels, loadAdmin hook)', appJsSrc.includes('function loadAdminCrm(') && appJsSrc.includes('function openCrmFicha(') && appJsSrc.includes('loadAdminCrm();') && appJsSrc.includes('Depósito pendiente') && shellSrc.includes('id="adminCrm"') && shellSrc.includes('id="admSecCrm"'));
-  t('v118 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v118 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   try { child18.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9585,7 +9619,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v119 statics: server lead endpoints + manual merge wired', serverSrc.includes("p === '/api/admin/crm/leads'") && serverSrc.includes('function crmManualEntry(') && serverSrc.includes('function crmAllCustomers(') && serverSrc.includes("audit(user, 'crm.lead.create'") && serverSrc.includes("audit(user, 'crm.lead.delete'"));
   t('v119 statics: admin add-lead form + manual badge + delete wired in the client (ADM119 EN/ES)', appJsSrc.includes('function toggleCrmLeadForm(') && appJsSrc.includes('function createCrmLead(') && appJsSrc.includes('function deleteCrmLead(') && appJsSrc.includes('ADM119') && appJsSrc.includes('Agregar lead') && appJsSrc.includes('/api/admin/crm/leads'));
-  t('v119 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v119 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   try { child19.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9656,7 +9690,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v120 statics: server follow-up text builders wired (v110 reuse + review URL helper)', serverSrc.includes('function crmFollowUpTexts(') && serverSrc.includes('cartReminderText(best)') && serverSrc.includes('function crmReviewText(') && serverSrc.includes('followUpTexts: crmFollowUpTexts(e)'));
   t('v120 statics: admin Seguimiento block + copy wired in the client (ADM120 EN/ES)', appJsSrc.includes('ADM120') && appJsSrc.includes('function copyCrmFuText(') && appJsSrc.includes('function crmFuTextsHtml120(') && appJsSrc.includes('Textos de seguimiento') && appJsSrc.includes('followUpTexts'));
-  t('v120 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v120 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   try { child20.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9811,18 +9845,19 @@ try { resendMock.close(); } catch (e) {}
   await mockSessionPaid(sess23 && sess23.id);
   await fetch(BASE21 + '/cart/' + cart23Id + '?paid=1&session_id=' + (sess23 && sess23.id));
   t('v125 p2 fixture: the second cart converts into a deposit-paid order', cp23.status === 200 && !!sess23);
-  async function mkWorker22(name, email, phone, password) {
-    const su = await req21('POST', '/api/signup', { body: { name, email, phone, password, role: 'worker', workerClass: 'tecnico', profile: { skills: ['Handyman (general)'] } } });
+  async function mkWorker22(name, email, phone, password, clearHome) {
+    const su = await req21('POST', '/api/signup', { body: { name, email, phone, password, role: 'worker', workerClass: 'tecnico', profile: { homeAddress: '123 Test St', homeCity: 'Fairfield', homeZip: '94533', skills: ['Handyman (general)'] } } });
     const wid = su.j.user && su.j.user.id;
+    if (clearHome) await req21('PATCH', '/api/workers/' + wid, { token: A21, body: { homeAddress: '', homeCity: '', homeZip: '' } }); // v127: legacy shape — base is lastLoc (Fred) or nothing (Ned)
     await req21('PATCH', '/api/workers/' + wid, { token: A21, body: { status: 'active' } });
     const tok = (await req21('POST', '/api/login', { body: { email, password } })).j.token;
     return { id: wid, token: tok };
   }
-  const wally22 = await mkWorker22('Wally Worker', 'wally22@t.local', '(707) 555-0144', 'wallypass1');
+  const wally22 = await mkWorker22('Wally Worker', 'wally22@t.local', '(707) 555-0144', 'wallypass1', true) // v127: legacy shape — his radius base is the lastLoc below (~9 mi), not a home ZIP;
   await req21('POST', '/api/me/location', { token: wally22.token, body: { lat: 38.32, lng: -121.90 } }); // base ≈ 9 mi from the Fairfield site the mock geocoder returns
-  const fred22 = await mkWorker22('Far Fred', 'far22@t.local', '(707) 555-0155', 'farpass1');
+  const fred22 = await mkWorker22('Far Fred', 'far22@t.local', '(707) 555-0155', 'farpass1', true);
   await req21('POST', '/api/me/location', { token: fred22.token, body: { lat: 38.90, lng: -122.0369 } }); // base ≈ 45 mi out
-  const ned22 = await mkWorker22('NoLoc Ned', 'ned22@t.local', '(707) 555-0199', 'nedpass1'); // never shares a location, no base city — unmeasurable
+  const ned22 = await mkWorker22('NoLoc Ned', 'ned22@t.local', '(707) 555-0199', 'nedpass1', true); // never shares a location, no base city — unmeasurable
   const today22 = new Date().toISOString().slice(0, 10);
   const job22 = await req21('POST', '/api/jobs', { token: A21, body: { service: 'TV Mounting', city: 'Fairfield', payOffer: 75, customerPrice: 175, customerName: 'Today Tina', customerPhone: '7075550166', address: '5 Today Ln, Fairfield', schedDate: today22, schedTime: '10:00 AM', assignedWorkerId: wally22.id, silent: true } });
   const job22Id = job22.j.job && job22.j.job.id;
@@ -10010,7 +10045,7 @@ try { resendMock.close(); } catch (e) {}
   t('v125 1.5 statics: client carries the thread on both sides (dispatcher room + admin panel)', htmlSrc.includes('id="dispatchThread"') && appJsSrc.includes('function sendDispMsg125(') && appJsSrc.includes('function sendAdminDispMsg125(') && appJsSrc.includes('function readFilesAsData125('));
   t('v125 p2 statics: server carries the live queue, the work orders and the 25-mile matcher', serverSrc.includes('function dispatchQueueSections(') && serverSrc.includes('function createWorkOrder(') && serverSrc.includes('WO_RADIUS_MILES = 25') && serverSrc.includes("p === '/api/dispatch/work-orders'") && serverSrc.includes("p === '/api/admin/work-orders'") && serverSrc.includes('function techsInRadiusForWo(') && serverSrc.includes("'workorder.status'"));
   t('v125 p2 statics: client carries the queue sections, the WO rooms and the WO map on both sides', htmlSrc.includes('id="dispatchWorkOrders"') && htmlSrc.includes('id="adminWorkOrders"') && appJsSrc.includes('function loadDispatchWorkOrders125(') && appJsSrc.includes('function loadAdminWorkOrders125(') && appJsSrc.includes('function toggleWoMap125(') && appJsSrc.includes('function createDispatchWo125(') && appJsSrc.includes('function dispQueueSection125('));
-  t('v125 statics: SW cache bumped to ghs-app-v125', swSrc.includes("const CACHE = 'ghs-app-v125'"));
+  t('v125 statics: SW cache bumped to ghs-app-v127', swSrc.includes("const CACHE = 'ghs-app-v127'"));
   // ================= v125 PART 4 — TECH OFFERS + ASSIGNMENT =================
   const D41 = (await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } })).j.token;
   const D42 = (await req21('POST', '/api/login', { body: { email: 'disp221@t.local', password: mk2.j.tempPassword } })).j.token;
