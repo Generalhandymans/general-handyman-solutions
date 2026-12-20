@@ -134,7 +134,7 @@ function workerHomeOf(u) {
     homeZip: h.homeZip || pf.homeZip
   });
 }
-function pubUser(u) { const profile127 = Object.assign({}, u.profile || {}); delete profile127.homeAddress; delete profile127.homeCity; delete profile127.homeZip; const membershipPlan = membershipPlanOf(u); const captainArea = (u.role === 'worker' && Array.isArray(db.areas)) ? db.areas.find(a => a.captainId && a.captainId === u.id) : null; return { id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || '', serviceAddress: u.serviceAddress || '', zipCode: u.zipCode || '', homeType: u.homeType || '', yardSize: u.yardSize || '', homeNotes: u.homeNotes || '', startPreference: normalizeStartPreference(u.startPreference), status: u.status || 'active', workerClass: u.role === 'worker' ? (u.workerClass === 'ayudante' ? 'ayudante' : 'tecnico') : undefined, skills: u.skills || [], vehicle: u.vehicle || '', profile: profile127, homeCareStatus: u.homeCareStatus || 'none', homeCareSince: u.homeCareSince || null, homeCareCancelAt: u.homeCareCancelAt || null, membershipPlan, membershipType: membershipPlan.type, membershipVisitsPerMonth: membershipPlan.visitsPerMonth, freeEstimateUsed: !!u.freeEstimateUsed, freeMonthAvailable: homeCareTrialEligible(u), lang: (u.lang === 'es' || u.lang === 'en') ? u.lang : null, favorites: cleanMenuIdList(u.favorites, 24), recents: cleanMenuIdList(u.recents, 8), payoutsSetup: u.stripeAccountId ? (!!u.stripePayoutsReady ? 'ready' : 'pending') : 'none', payoutsReady: !!u.stripePayoutsReady, locOptIn: u.role === 'worker' ? !!u.locOptInAt : undefined, lastLoc: u.role === 'worker' ? (u.lastLoc || null) : undefined, captainAreaId: captainArea ? captainArea.id : null, captainAreaName: captainArea ? captainArea.name : null, createdAt: u.createdAt, photo: u.role === 'worker' ? workerPhotoOf(u) : undefined, tradeSkills: u.role === 'worker' ? tradeSkillsOf(u) : undefined, skillsRated: u.role === 'worker' ? skillsRatedCount(u) : undefined, availability: u.role === 'worker' ? publicAvailability(u) : undefined }; }
+function pubUser(u) { const profile127 = Object.assign({}, u.profile || {}); delete profile127.homeAddress; delete profile127.homeCity; delete profile127.homeZip; const membershipPlan = membershipPlanOf(u); const captainArea = (u.role === 'worker' && Array.isArray(db.areas)) ? db.areas.find(a => a.captainId && a.captainId === u.id) : null; return { id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || '', serviceAddress: u.serviceAddress || '', zipCode: u.zipCode || '', homeType: u.homeType || '', yardSize: u.yardSize || '', homeNotes: u.homeNotes || '', startPreference: normalizeStartPreference(u.startPreference), status: u.status || 'active', workerClass: u.role === 'worker' ? (u.workerClass === 'ayudante' ? 'ayudante' : 'tecnico') : undefined, skills: u.skills || [], vehicle: u.vehicle || '', profile: profile127, homeCareStatus: u.homeCareStatus || 'none', homeCareSince: u.homeCareSince || null, homeCareCancelAt: u.homeCareCancelAt || null, membershipPlan, membershipType: membershipPlan.type, membershipVisitsPerMonth: membershipPlan.visitsPerMonth, freeEstimateUsed: !!u.freeEstimateUsed, freeMonthAvailable: homeCareTrialEligible(u), lang: (u.lang === 'es' || u.lang === 'en') ? u.lang : null, favorites: cleanMenuIdList(u.favorites, 24), recents: cleanMenuIdList(u.recents, 8), payoutsSetup: u.stripeAccountId ? (!!u.stripePayoutsReady ? 'ready' : 'pending') : 'none', payoutsReady: !!u.stripePayoutsReady, locOptIn: u.role === 'worker' ? !!u.locOptInAt : undefined, lastLoc: u.role === 'worker' ? (u.lastLoc || null) : undefined, captainAreaId: captainArea ? captainArea.id : null, captainAreaName: captainArea ? captainArea.name : null, createdAt: u.createdAt, photo: u.role === 'worker' ? workerPhotoOf(u) : undefined, tradeSkills: u.role === 'worker' ? tradeSkillsOf(u) : undefined, skillsRated: u.role === 'worker' ? skillsRatedCount(u) : undefined, availability: u.role === 'worker' ? publicAvailability(u) : undefined, homeAddressOnFile: u.role === 'worker' ? !!(workerHomeOf(u).homeAddress && workerHomeOf(u).homeCity && workerHomeOf(u).homeZip) : undefined }; }
 function send(res, code, obj, headers) {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
   res.writeHead(code, Object.assign({ 'Content-Type': typeof obj === 'string' ? 'text/html; charset=utf-8' : 'application/json' }, headers || {}));
@@ -846,7 +846,7 @@ function publicJob(j, viewer, rangeInfo) {
     // Gabriel is the only middleman (rule 2026-10-09): the worker NEVER sees
     // the customer's name or phone. Address unlocks only when the Team confirms
     // it (infoReleased). Contact runs through the Team in the job chat.
-    const view = Object.assign(base, { mine: true, infoReleased: !!j.infoReleased, notes: j.notes || '', messages: j.messages || [], payoutStatus: j.payoutStatus || null, payoutAt: j.payoutAt || null, photosReceived: !!j.photosReceived, beforePhoto: j.beforePhoto || null, afterPhoto: j.afterPhoto || null });
+    const view = Object.assign(base, { mine: true, infoReleased: !!j.infoReleased, notes: j.notes || '', messages: j.messages || [], payoutStatus: j.payoutStatus || null, payoutAt: j.payoutAt || null, photosReceived: !!j.photosReceived, beforePhoto: j.beforePhoto || null, afterPhoto: j.afterPhoto || null, checkedInAt: j.checkedInAt || null, timeline: publicTimeline(j) });
     // v80.11: his OWN sales commission rides his own job card (it is his
     // pay breakdown, nobody else's) — never on the open board.
     const comm = jobSalesCommission(j);
@@ -3000,6 +3000,11 @@ function isInvoiceBilledRequest(r) {
 }
 function maybeAskGoogleReview(r) {
   if (!r || r.reviewAskedAt) return false;
+  // v128 (Gabriel, 2026-12-20): closed AND paid — when a job is linked
+  // to this order, the ask waits until that job is Done (photos sent).
+  // Paid orders with no linked job keep the established paid-in-full ask.
+  const linkedJobs128 = (db.jobs || []).filter(x => x.requestId === r.id);
+  if (linkedJobs128.length && !linkedJobs128.some(x => x.status === 'Done — photos sent')) return false;
   if (isInvoiceBilledRequest(r)) return false; // v99: B2B invoice/dispatch companies — never asked
   const url = googleReviewUrl();
   if (!url) return false;
@@ -3007,7 +3012,7 @@ function maybeAskGoogleReview(r) {
   const email = (payload.request.customerEmail || '').trim();
   if (!r.customerId && !email.includes('@')) return false;
   r.reviewAskedAt = new Date().toISOString();
-  if (r.customerId) notify(r.customerId, 'review', 'Thank you for choosing General Handyman Solutions! If we earned it, a quick Google review means the world to our small team: ' + url, '#req=' + r.id);
+  if (r.customerId) { const cust128 = db.users.find(u => u.id === r.customerId); const es128 = cleanLang(r.lang) === 'es' || (cust128 && cleanLang(cust128.lang) === 'es'); notify(r.customerId, 'review', es128 ? '¡Gracias por elegir General Handyman Solutions! Tu trabajo está terminado y pagado. Si nos lo ganamos, una reseña rápida en Google nos ayuda muchísimo: ' + url : 'Thank you for choosing General Handyman Solutions! Your job is done and paid in full. If we earned it, a quick Google review means the world to our small team: ' + url, '#req=' + r.id); }
   if (email.includes('@')) fireAutomation('review_request', Object.assign(payload, { reviewUrl: url }));
   audit(null, 'review.ask', r.id, 'one-shot Google review ask sent (order paid in full)');
   return true;
@@ -7725,6 +7730,23 @@ async function handleRequest(req, res) {
     save();
     return send(res, 200, { ok: true, user: pubUser(user) });
   }
+  // v128: legacy technicians complete their exact home address from
+  // the worker dashboard banner (non-blocking). Same validation and
+  // Team-only storage as the v127 application; the response carries
+  // only the on-file flag, never the address itself.
+  if (p === '/api/me/home-address' && req.method === 'POST') {
+    if (!requireRole(user, ['worker'], res)) return;
+    const b = await readBody(req);
+    const home128 = cleanWorkerHome({ homeAddress: b.homeAddress, homeCity: b.homeCity || b.city, homeZip: b.homeZip });
+    if (!home128.homeAddress || !home128.homeCity || !home128.homeZip) return send(res, 400, { error: 'exact home address required: street, city and ZIP', code: 'HOME_ADDRESS_REQUIRED' });
+    user.internal = Object.assign({}, user.internal || {}, home128);
+    user.profile = user.profile || {};
+    delete user.profile.homeAddress; delete user.profile.homeCity; delete user.profile.homeZip;
+    user.profile.city = home128.homeCity;
+    audit(user, 'worker.home_address', user.id, 'exact home address completed in app');
+    save();
+    return send(res, 200, { ok: true, homeAddressOnFile: true, user: pubUser(user) });
+  }
   // ---------- Duty location feed (v41) ----------
   // Gabriel's rule: a worker shares his location WHILE LOGGED IN — the
   // Team dispatches from it. Stored on u.liveLoc, SEPARATE from the
@@ -9109,6 +9131,7 @@ async function handleRequest(req, res) {
         const next = { 'Claimed': ['On my way', 'Arrived'], 'On my way': ['Arrived'], 'Arrived': [] }[j.status] || [];
         if (!next.includes(b.status)) return send(res, 409, { error: 'cannot move a job from "' + j.status + '" to "' + b.status + '"' });
         applyJobStatus(j, b.status);
+        if (b.status === 'Arrived' && !j.checkedInAt) j.checkedInAt = new Date().toISOString(); // v128 check-in stamp
         if (b.status === 'On my way') geocodeJobDestination(j);
         notifyAdmins('job', user.name + ' set job ' + j.id + ' (' + (j.service || '') + ') to "' + b.status + '".');
         const cust = jobCustomer(j);
@@ -9119,7 +9142,7 @@ async function handleRequest(req, res) {
       if (b.photosDone) {
         // v125 photo gate: Done is REFUSED until both photos are on
         // the job (uploaded above in this same request counts).
-        if (!j.beforePhoto || !j.afterPhoto) return send(res, 400, { error: 'a BEFORE photo and an AFTER photo are required to mark a job done' });
+        if (!j.beforePhoto || !j.afterPhoto) return send(res, 400, { error: 'a BEFORE photo and an AFTER photo are required to mark a job done', code: 'PHOTOS_REQUIRED' });
         j.photosReceived = true; applyJobStatus(j, 'Done — photos sent'); notifyAdmins('job', user.name + ' finished job ' + j.id + ' and marked photos sent.'); handled = true;
       }
       if (!handled) return send(res, 403, { error: 'not allowed' });
@@ -9128,6 +9151,7 @@ async function handleRequest(req, res) {
     else return send(res, 404, { error: 'job not found' }); // v101 (BAJA-2): everyone else gets the missing-job answer — no existence oracle
     if (user && user.role === 'admin') { const parts = []; if (b.status) parts.push('status ' + b.status); if (b.infoReleased !== undefined) parts.push('infoReleased ' + !!b.infoReleased); if (b.reviewPublished !== undefined) parts.push('reviewPublished ' + !!b.reviewPublished); if (parts.length) audit(user, 'job.update', j.id, parts.join(' · ')); }
     noteJobStatusChange(j, prevJobStatus); // v81: every status move lands on the permanent timeline
+    if (j.status === 'Done — photos sent' && prevJobStatus !== 'Done — photos sent' && j.requestId) { const rq128 = db.requests.find(x => x.id === j.requestId); if (rq128 && rq128.payment && rq128.payment.status === 'paid') maybeAskGoogleReview(rq128); } // v128: paid first, closed now -> review ask
     save(); if (j.status !== prevJobStatus) emitJobStatus(j, prevJobStatus); if (j.status === 'Done — photos sent') { maybePayWorkerForJob(j); accrueCaptainOverride(j); accrueDispatcherCommission(j); } return send(res, 200, { job: publicJob(j, user) });
   }
 

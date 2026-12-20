@@ -182,7 +182,7 @@ const W_I18N = {
     classAyudante: 'Helper', classAyudanteSub: 'I want to work and learn', classAyudanteLines: 'General help · Cleanup · Yard work · Job support · No experience needed — learn here',
     classRequired: 'First pick your class in step 1: Technician or Helper.', techOnlyStep: 'Technicians only', primaryTradeLabel: 'Main trade', primaryTradePh: 'Select your trade', primaryTradePainting: 'Painting',
     ownToolsLabel: 'Your own tools?', ownTransportLabel: 'Your own transportation?', classYes: 'Yes', classNo: 'No',
-    applyingAs: 'Applying as', roleSkilled: 'Skilled subcontractor', roleHelper: 'Helper', cityLive: 'City you live in', areasWork: 'Areas you can work', homeStreetLabel: 'Exact home address — street *', homeZipLabel: 'Home ZIP code *', homePrivacyNote: '🔒 Your exact home address is only seen by the Team/admin for dispatch — never by customers or other technicians.', homeAddressRequired: 'Your exact home address is required: street, city and ZIP — the Team dispatches jobs by where you live.', homeZipInvalid: 'Enter a valid home ZIP code (5 digits).',
+    applyingAs: 'Applying as', roleSkilled: 'Skilled subcontractor', roleHelper: 'Helper', cityLive: 'City you live in', areasWork: 'Areas you can work', homeStreetLabel: 'Exact home address — street *', homeZipLabel: 'Home ZIP code *', homePrivacyNote: '🔒 Your exact home address is only seen by the Team/admin for dispatch — never by customers or other technicians.', homeAddressRequired: 'Your exact home address is required: street, city and ZIP — the Team dispatches jobs by where you live.', homeZipInvalid: 'Enter a valid home ZIP code (5 digits).', homeBannerTitle: '🏠 Complete your home address', homeBannerBody: 'The Team dispatches jobs by where you live. Add your exact home address — only the Team sees it, never customers or other technicians. You can keep viewing jobs.', homeCityLabel: 'Home city *', homeSaveBtn: 'Save home address', homeSaved: 'Home address saved ✓', photosRequiredErr: 'A BEFORE photo and an AFTER photo are required to mark this job done.', checkedInLine: '✅ Checked in — arrived at {time}',
     skillsTap: 'Skills — tap all that apply', skGeneral: 'General handyman', skCarpentry: 'Carpentry', skPaint: 'Paint & drywall', skElectrical: 'Electrical swaps', skPlumbing: 'Plumbing help', skMechanic: 'Mobile mechanic', skInstalls: 'Installs & assembly', skYard: 'Landscaping / yard',
     tradesAppLabel: 'Your trades — your level in each (1 = knows nothing · 3 = good, works solo · 5 = master) — and check if you have the tools',
     lvl1: '1 — Nothing', lvl2: '2 — Helper', lvl3: '3 — Good', lvl4: '4 — Advanced', lvl5: '5 — Master', toolsFlag: '🔧 Tools',
@@ -250,7 +250,7 @@ const W_I18N = {
     classAyudante: 'Ayudante', classAyudanteSub: 'Quiero trabajar y aprender', classAyudanteLines: 'Ayuda general · Limpieza · Yarda · Apoyo en trabajos · Sin experiencia — aprende aquí',
     classRequired: 'Primero elige tu clase en el paso 1: Técnico o Ayudante.', techOnlyStep: 'Solo técnicos', primaryTradeLabel: 'Oficio principal', primaryTradePh: 'Selecciona tu oficio', primaryTradePainting: 'Pintura',
     ownToolsLabel: '¿Herramientas propias?', ownTransportLabel: '¿Transporte propio?', classYes: 'Sí', classNo: 'No',
-    applyingAs: 'Aplicando como', roleSkilled: 'Subcontratista calificado', roleHelper: 'Ayudante', cityLive: 'Ciudad donde vives', areasWork: 'Áreas donde puedes trabajar', homeStreetLabel: 'Dirección exacta de tu casa — calle *', homeZipLabel: 'ZIP de tu casa *', homePrivacyNote: '🔒 Tu dirección exacta solo la ve el Team/admin para despacharte trabajos — nunca los clientes ni otros técnicos.', homeAddressRequired: 'Tu dirección exacta es obligatoria: calle, ciudad y ZIP — el Team despacha los trabajos según dónde vives.', homeZipInvalid: 'Escribe un ZIP válido de tu casa (5 dígitos).',
+    applyingAs: 'Aplicando como', roleSkilled: 'Subcontratista calificado', roleHelper: 'Ayudante', cityLive: 'Ciudad donde vives', areasWork: 'Áreas donde puedes trabajar', homeStreetLabel: 'Dirección exacta de tu casa — calle *', homeZipLabel: 'ZIP de tu casa *', homePrivacyNote: '🔒 Tu dirección exacta solo la ve el Team/admin para despacharte trabajos — nunca los clientes ni otros técnicos.', homeAddressRequired: 'Tu dirección exacta es obligatoria: calle, ciudad y ZIP — el Team despacha los trabajos según dónde vives.', homeZipInvalid: 'Escribe un ZIP válido de tu casa (5 dígitos).', homeBannerTitle: '🏠 Completa la dirección de tu casa', homeBannerBody: 'El Team despacha los trabajos según dónde vives. Agrega tu dirección exacta — solo la ve el Team, nunca los clientes ni otros técnicos. Puedes seguir viendo los trabajos.', homeCityLabel: 'Ciudad de tu casa *', homeSaveBtn: 'Guardar dirección', homeSaved: 'Dirección guardada ✓', photosRequiredErr: 'Se requiere una foto de ANTES y una de DESPUÉS para marcar este trabajo terminado.', checkedInLine: '✅ Check-in listo — llegaste a las {time}',
     skillsTap: 'Habilidades — toca todas las que apliquen', skGeneral: 'Handyman general', skCarpentry: 'Carpintería', skPaint: 'Pintura y drywall', skElectrical: 'Cambios eléctricos', skPlumbing: 'Ayuda de plomería', skMechanic: 'Mecánico móvil', skInstalls: 'Instalaciones y armado', skYard: 'Jardinería / yarda',
     tradesAppLabel: 'Tus oficios — tu nivel en cada uno (1 = no sabe nada · 3 = bueno, trabaja solo · 5 = master) — y marca si tienes la herramienta',
     lvl1: '1 — Nada', lvl2: '2 — Ayudante', lvl3: '3 — Bueno', lvl4: '4 — Avanzado', lvl5: '5 — Master', toolsFlag: '🔧 Herramienta',
@@ -2649,6 +2649,7 @@ async function loadMyJobs(){
   initTrackMaps(d.jobs);
 }
 async function loadJobs(){
+  paintHomeAddressBanner128();
   paintConnectGateCard();
   document.getElementById('workerStatus').textContent = me.status==='active' ? WT('statusActive') : WT('statusInactive').replace('{status}', me.status);
   const d=await api('/api/jobs').catch(e=>({jobs:[], err:e.message}));
@@ -2975,6 +2976,32 @@ async function claimJob(idv){ try{ await api('/api/jobs/'+idv+'/claim',{method:'
 // language, with the setup button right there. It disappears the
 // moment he is ready.
 let connectGateStateCache = null, connectGateFetchedAt = 0;
+// v128: legacy technicians without a home address on file get a
+// non-blocking banner + form on the dashboard (jobs stay viewable).
+function paintHomeAddressBanner128(){
+  const box = document.getElementById('homeAddressCard128'); if (!box || !me || me.role !== 'worker') return;
+  if (me.homeAddressOnFile) { box.innerHTML = ''; return; }
+  if (box.dataset.painted128) return; box.dataset.painted128 = '1';
+  box.innerHTML = '<div class="card" style="border:1.5px solid #6b5518;background:#221a05"><b>' + WT('homeBannerTitle') + '</b><br><span class="mut">' + WT('homeBannerBody') + '</span>'
+    + '<br><label>' + WT('homeStreetLabel') + '<input id="homeStreet128" style="width:100%" autocomplete="street-address"></label>'
+    + '<label>' + WT('homeCityLabel') + '<input id="homeCity128" style="width:100%" value="' + escAttr((me.profile && me.profile.city) || '') + '" autocomplete="address-level2"></label>'
+    + '<label>' + WT('homeZipLabel') + '<input id="homeZip128" style="width:100%" inputmode="numeric" autocomplete="postal-code"></label>'
+    + '<div class="mut" style="margin-top:4px">' + WT('homePrivacyNote') + '</div>'
+    + '<button class="black" style="margin-top:8px" onclick="saveHomeAddress128()">' + WT('homeSaveBtn') + '</button> <span class="mut" id="homeMsg128"></span></div>';
+}
+async function saveHomeAddress128(){
+  const street = document.getElementById('homeStreet128').value.trim();
+  const city = document.getElementById('homeCity128').value.trim();
+  const zip = document.getElementById('homeZip128').value.trim();
+  const msg = document.getElementById('homeMsg128');
+  if (!street || !city || !zip) { if (msg) msg.textContent = WT('homeAddressRequired'); return; }
+  if (!/^\d{5}(-\d{4})?$/.test(zip)) { if (msg) msg.textContent = WT('homeZipInvalid'); return; }
+  try {
+    const d = await api('/api/me/home-address', { method: 'POST', body: JSON.stringify({ homeAddress: street, homeCity: city, homeZip: zip }) });
+    if (d.user) me = d.user; me.homeAddressOnFile = true;
+    const box = document.getElementById('homeAddressCard128'); if (box) { box.innerHTML = '<div class="card">' + WT('homeSaved') + '</div>'; delete box.dataset.painted128; }
+  } catch (e) { if (msg) msg.textContent = e.code === 'HOME_ADDRESS_REQUIRED' ? WT('homeAddressRequired') : e.message; }
+}
 async function paintConnectGateCard(){
   const box = document.getElementById('connectGateCard'); if (!box || !me || me.role !== 'worker') return;
   if (me.status !== 'active') { box.innerHTML = ''; return; }
@@ -2991,7 +3018,7 @@ async function paintConnectGateCard(){
   const heldLine816 = held816 > 0 ? '<br><span><b>' + WT('connectHeldLine').replace('{amt}', '$' + held816.toFixed(2)) + '</b></span>' : '';
   box.innerHTML = '<div class="card" style="border:1.5px solid #6b5518;background:#221a05"><b>' + WT('connectGateTitle') + '</b><br><span>' + WT('connectGateMsg') + '</span><br><span class="mut">' + WT('connectGateBody') + '</span>' + heldLine816 + '<br><button onclick="startConnect()" style="margin-top:8px">' + WT('connectGateBtn') + '</button></div>';
 }
-async function doneJob(idv){ try { await api('/api/jobs/'+idv,{method:'PATCH', body:JSON.stringify({photosDone:true})}); } catch (e) { alert(e.message); return; } if (trackWatch && trackWatch.jobId === idv) stopWatchOnly(); loadJobs(); }
+async function doneJob(idv){ try { await api('/api/jobs/'+idv,{method:'PATCH', body:JSON.stringify({photosDone:true})}); } catch (e) { alert(e.code === 'PHOTOS_REQUIRED' ? WT('photosRequiredErr') : e.message); return; } if (trackWatch && trackWatch.jobId === idv) stopWatchOnly(); loadJobs(); }
 // v125 photo gate: the yard pattern on regular jobs — inline BEFORE /
 // AFTER upload slots on the job card. The server refuses Done until
 // both photos are on the job; doneJob surfaces that refusal.
@@ -3605,17 +3632,19 @@ function stopDutySharing(){
   if (dutyState === 'on') dutyState = 'off';
   paintWorkerLocLine();
 }
+function fmtDateTime128(iso){ if (!iso) return ''; try { return new Date(iso).toLocaleString(workerLang() === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return iso; } }
 function workerJobBtns(j){
   if (j.status === 'Open') return '<button class="wact" onclick="claimJob(\'' + j.id + '\')">' + WT('pickJob') + '</button>';
   if (!j.mine) return '';
   let h = '';
-  if (j.status === 'Claimed') h += '<button class="black wact" onclick="setJobStatus(\'' + j.id + '\',\'On my way\')">' + WT('onMyWay') + '</button> ';
+  if (j.status === 'Claimed') h += '<button class="black wact" onclick="setJobStatus(\'' + j.id + '\',\'On my way\')">' + WT('onMyWay') + '</button> <button class="black wact" onclick="setJobStatus(\'' + j.id + '\',\'Arrived\')">' + WT('arrived') + '</button> ';
   if (j.status === 'On my way') {
     h += '<button class="black wact" onclick="setJobStatus(\'' + j.id + '\',\'Arrived\')">' + WT('arrived') + '</button> ';
     if (trackWatch && trackWatch.jobId === j.id) h += '<span class="pill">' + WT('sharingLoc') + '</span> <button class="ghost wact" onclick="stopSharing(\'' + j.id + '\')">' + WT('stopSharing') + '</button> ';
     else h += '<button class="ghost wact" onclick="startSharing(\'' + j.id + '\')">' + WT('resumeSharing') + '</button> ';
   }
-  if (!j.photosReceived) { h += '<button class="black wact" onclick="doneJob(\'' + j.id + '\')">' + WT('markDone') + '</button>'; h += jobPhotoSlots125(j); }
+  if (j.checkedInAt) h += '<div class="mut" style="margin-top:4px">' + WT('checkedInLine').replace('{time}', escHtml(fmtDateTime128(j.checkedInAt))) + '</div>';
+  if (!j.photosReceived) { const photosOk128 = !!(j.beforePhoto && j.afterPhoto); h += '<button class="black wact" onclick="doneJob(\'' + j.id + '\')"' + (photosOk128 ? '' : ' disabled title="' + escAttr(WT('photosRequiredErr')) + '"') + '>' + WT('markDone') + '</button>'; h += jobPhotoSlots125(j); }
   return h;
 }
 // Customer/admin side: the live map block inside a job card. The customer
@@ -4348,7 +4377,7 @@ async function loadAdminWorkers(){
 }
 async function loadAdminJobs(){
   const jb=await api('/api/jobs').catch(()=>({jobs:[]}));
-  document.getElementById('adminJobs').innerHTML = jb.jobs.map(j=>'<div class="card"><b>'+j.id+'</b> — '+escHtml(j.service)+' <span class="pill">'+escHtml(j.status)+'</span> • Pay offer $'+escHtml(j.payOffer)+'<br><span class="mut">'+escHtml(j.city)+' • '+escHtml(j.when)+' • Customer: '+escHtml(j.customerName||'—')+' '+escHtml(j.customerPhone||'')+' • '+escHtml(j.address||'')+'</span>'+(j.assignedWorkerId?jobChatHtml(j)+(j.infoReleased?'<div style="margin-top:8px"><span class="pill">Address & time shared with worker</span> <button class="ghost" onclick="releaseInfo(\''+j.id+'\',false)">Hide from worker</button></div>':'<div style="margin-top:8px"><button class="black" onclick="releaseInfo(\''+j.id+'\',true)">Confirm & share address/time with worker</button> <span class="mut">Worker never sees the customer name or phone.</span></div>'):'<br><span class="mut">Job chat opens when a worker claims this job.</span>')+(j.rating?'<div style="margin-top:6px"><b>Customer rating:</b> <span style="color:#b26a00">'+'\u2605'.repeat(j.rating)+'\u2606'.repeat(5-j.rating)+'</span>'+(j.reviewText?' \u2014 &ldquo;'+escHtml(j.reviewText)+'&rdquo;':'')+' <span class="pill">'+(j.reviewPublished?'Published':'Not published')+'</span></div>':'')+jobTimelineHtml(j)+payoutHtml(j)+trackBlockHtml(j,'admin')+(j.status==='Open'?connectOverrideHtml(j):'')+'<div style="margin-top:8px"><button class="ghost" onclick="delJob(\''+j.id+'\')">Cancel job</button></div>'+'</div>').join('') || '<div class="empty"><p class="mut">No jobs yet.</p></div>';
+  document.getElementById('adminJobs').innerHTML = jb.jobs.map(j=>'<div class="card"><b>'+j.id+'</b> — '+escHtml(j.service)+' <span class="pill">'+escHtml(j.status)+'</span> • Pay offer $'+escHtml(j.payOffer)+'<br><span class="mut">'+escHtml(j.city)+' • '+escHtml(j.when)+' • Customer: '+escHtml(j.customerName||'—')+' '+escHtml(j.customerPhone||'')+' • '+escHtml(j.address||'')+'</span>'+(j.assignedWorkerId?jobChatHtml(j)+(j.infoReleased?'<div style="margin-top:8px"><span class="pill">Address & time shared with worker</span> <button class="ghost" onclick="releaseInfo(\''+j.id+'\',false)">Hide from worker</button></div>':'<div style="margin-top:8px"><button class="black" onclick="releaseInfo(\''+j.id+'\',true)">Confirm & share address/time with worker</button> <span class="mut">Worker never sees the customer name or phone.</span></div>'):'<br><span class="mut">Job chat opens when a worker claims this job.</span>')+(j.checkedInAt?'<div style="margin-top:6px"><span class="pill">📍 Checked in: '+escHtml(fmtDateTime128(j.checkedInAt))+'</span></div>':'')+(j.rating?'<div style="margin-top:6px"><b>Customer rating:</b> <span style="color:#b26a00">'+'\u2605'.repeat(j.rating)+'\u2606'.repeat(5-j.rating)+'</span>'+(j.reviewText?' \u2014 &ldquo;'+escHtml(j.reviewText)+'&rdquo;':'')+' <span class="pill">'+(j.reviewPublished?'Published':'Not published')+'</span></div>':'')+jobTimelineHtml(j)+payoutHtml(j)+trackBlockHtml(j,'admin')+(j.status==='Open'?connectOverrideHtml(j):'')+'<div style="margin-top:8px"><button class="ghost" onclick="delJob(\''+j.id+'\')">Cancel job</button></div>'+'</div>').join('') || '<div class="empty"><p class="mut">No jobs yet.</p></div>';
   initTrackMaps(jb.jobs);
   return jb.jobs;
 }
@@ -5871,7 +5900,7 @@ async function loadAdminDispatchers125(){
     let x = '<div class="card"><b>🧭 Dispatcher accounts</b><br><span class="mut">A dispatcher sees ONLY his dispatch screen — never Stripe, payments, business totals or the master tech map. Disabling an account kills its access immediately. New dispatchers start in Phase A (follow-ups).</span>';
     x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center"><label style="margin:0">Commission % <input id="dispCommPct" type="number" min="0" max="100" step="0.5" style="width:90px;display:inline-block" value="' + escHtml(String(d.commissionPct)) + '"></label><button type="button" class="ghost" onclick="saveDispComm125()">Save %</button><span id="dispCommSaved" class="mut"></span></div>';
     x += list.length ? list.map(function(u){ return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #333"><span><b>' + escHtml(u.name) + '</b> <span class="mut">' + escHtml(u.email) + ' · Phase ' + escHtml(u.phase || 'A') + ' · ' + (u.status === 'active' ? '✅ active' : '⛔ disabled') + '</span></span><span style="white-space:nowrap"><button type="button" class="ghost" onclick="toggleDispThread125(\'' + u.id + '\')">💬 Files &amp; messages</button> <button type="button" class="ghost" onclick="toggleDispatcher125(\'' + u.id + '\',\'' + (u.status === 'active' ? 'disabled' : 'active') + '\')">' + (u.status === 'active' ? 'Disable' : 'Reactivate') + '</button></span></div><div id="dispThreadPanel-' + u.id + '" style="display:none"></div>'; }).join('') : '<p class="mut">No dispatcher accounts yet.</p>';
-    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><input id="dispNewName" placeholder="Name" style="flex:1;min-width:130px"><input id="dispNewEmail" placeholder="Email" style="flex:1;min-width:170px"><input id="dispNewPw" placeholder="First password (optional)" style="flex:1;min-width:150px"><button type="button" class="black" onclick="createDispatcher125()">Create dispatcher</button></div><p class="mut" id="dispNewMsg"></p></div>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><input id="dispNewName" placeholder="Name" style="flex:1;min-width:130px"><input id="dispNewEmail" placeholder="Email" style="flex:1;min-width:170px"><input id="dispNewPw" placeholder="First password (optional)" style="flex:1;min-width:150px"><label style="display:flex;align-items:center;gap:5px;font-size:13px"><input type="checkbox" id="dispNewBot"> Bot account</label><button type="button" class="black" onclick="createDispatcher125()">Create dispatcher</button></div><p class="mut" id="dispNewMsg"></p></div>';
     el.innerHTML = x;
   } catch (e) {}
 }
@@ -5879,9 +5908,11 @@ async function createDispatcher125(){
   const name = ((document.getElementById('dispNewName') || {}).value || '').trim();
   const email = ((document.getElementById('dispNewEmail') || {}).value || '').trim();
   const password = (document.getElementById('dispNewPw') || {}).value || '';
+  const isBot = !!((document.getElementById('dispNewBot') || {}).checked);
   try {
     const body = { name, email };
     if (password) body.password = password;
+    if (isBot) body.isBot = true;
     const d = await api('/api/admin/dispatchers', { method: 'POST', body: JSON.stringify(body) });
     await loadAdminDispatchers125();
     const msg = document.getElementById('dispNewMsg');
