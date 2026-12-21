@@ -38,7 +38,7 @@ const scriptBlocks = [appJsSrc, ...[...shellSrc.matchAll(/<script>([\s\S]*?)<\/s
 let allParse = true;
 for (const b of scriptBlocks) { try { new vm.Script(b); } catch (e) { allParse = false; console.log('script parse error:', e.message); } }
 t('static: all index.html script blocks parse', allParse && scriptBlocks.length >= 2);
-t('static: SW cache is ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+t('static: SW cache is ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 t('static v92: Bing Webmaster Tools verification meta (msvalidate.01) present in index.html head — repo-carried, no DNS change, survives deploys', htmlSrc.includes('<meta name="msvalidate.01" content="CA95D6E2EB6DDA53B4F4B72A8D883928" />'));
 t('static v93: BingSiteAuth.xml lives in app/public carrying the exact verification key (XML file method; the v92 meta tag stays as belt-and-suspenders)',
   fs.existsSync(path.join(APP_DIR, 'public', 'BingSiteAuth.xml')) &&
@@ -290,7 +290,7 @@ const homeFix127 = await req('PATCH', '/api/workers/' + homeRow127.id, { token: 
 t('v127 admin edit: the Team can set/correct the exact home address (existing workers)', homeFix127.status === 200 && homeFix127.j.worker.homeAddress === '742 Exact Home Ln, Apt 3' && homeFix127.j.worker.homeZip === '95687');
 t('v127 statics: application form has street + ZIP fields, bilingual labels, privacy note and blocking validation', shellSrc.includes('id="wHomeStreet"') && shellSrc.includes('id="wHomeZip"') && shellSrc.includes('data-w="homePrivacyNote"') && appJsSrc.includes("homeStreetLabel: 'Exact home address") && appJsSrc.includes('Dirección exacta de tu casa') && appJsSrc.includes("showErr(WT('homeAddressRequired'))") && appJsSrc.includes("showErr(WT('homeZipInvalid'))") && appJsSrc.includes('homeAddress:document.getElementById'));
 t('v127 statics: admin card shows exact home + no-address flag; server stores Team-only and matcher bases on home ZIP/city (street never geocoded)', appJsSrc.includes('No home address on file') && appJsSrc.includes('Home (Team only)') && serverSrc.includes('function cleanWorkerHome(') && serverSrc.includes('function workerHomeOf(') && serverSrc.includes('HOME_ADDRESS_REQUIRED') && serverSrc.includes('const home127 = workerHomeOf(w);'));
-t('v127 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+t('v127 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 
 // ---------------- v128: legacy home banner, photo gate code, check-in, closed+paid review ----------------
 await req('PATCH', '/api/workers/' + homeRow127.id, { token: A, body: { homeAddress: '', homeCity: '', homeZip: '' } });
@@ -321,7 +321,7 @@ t('v128 check-in: admin job view carries checkedInAt', !!admJob128.checkedInAt &
 await req('PATCH', '/api/jobs/' + J128, { token: W1, body: { afterPhoto: 'data:image/jpeg;base64,AFTER128' } });
 const done128 = await req('PATCH', '/api/jobs/' + J128, { token: W1, body: { photosDone: true } });
 t('v128 photos: BEFORE+AFTER on file -> Done accepted', done128.status === 200 && done128.j.job.status === 'Done — photos sent');
-t('v128 statics: banner form + bilingual strings + disabled Done + check-in confirmation + SW v128', shellSrc.includes('id="homeAddressCard128"') && appJsSrc.includes('function paintHomeAddressBanner128(') && appJsSrc.includes('Completa la dirección de tu casa') && appJsSrc.includes("e.code === 'PHOTOS_REQUIRED'") && appJsSrc.includes('photosOk128') && appJsSrc.includes('checkedInLine') && appJsSrc.includes('Check-in listo') && serverSrc.includes("p === '/api/me/home-address'") && serverSrc.includes('checkedInAt') && serverSrc.includes('linkedJobs128') && swSrc.includes("const CACHE = 'ghs-app-v128'"));
+t('v128 statics: banner form + bilingual strings + disabled Done + check-in confirmation + SW v128', shellSrc.includes('id="homeAddressCard128"') && appJsSrc.includes('function paintHomeAddressBanner128(') && appJsSrc.includes('Completa la dirección de tu casa') && appJsSrc.includes("e.code === 'PHOTOS_REQUIRED'") && appJsSrc.includes('photosOk128') && appJsSrc.includes('checkedInLine') && appJsSrc.includes('Check-in listo') && serverSrc.includes("p === '/api/me/home-address'") && serverSrc.includes('checkedInAt') && serverSrc.includes('linkedJobs128') && swSrc.includes("const CACHE = 'ghs-app-v129'"));
 
 const badLogin = await req('POST', '/api/login', { body: { email: 'c1@t.local', password: 'wrong' } });
 t('login wrong password: 401', badLogin.status === 401);
@@ -4710,7 +4710,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
     return fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: raw });
   };
   // --- statics ---
-  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v128)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v129)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v129'"));
   t('static v80.1 server: hosted endpoints + both session kinds + the shared hosted settle exist', serverSrc.includes("p === '/api/cart/checkout-hosted'") && serverSrc.includes("p === '/api/cart/checkout-hosted-confirm'") && serverSrc.includes("kind === 'cart-checkout-hosted'") && serverSrc.includes("kind === 'cart-checkout-join'") && serverSrc.includes('function settleHostedCartSession('));
   t('static v80.1 SPA: the failure box carries the hosted door + the stage ref (CFG/JS/INIT) and the config fetch has a hard timeout', htmlSrc.includes("api('/api/cart/checkout-hosted'") && htmlSrc.includes('Pagar en la página segura de Stripe') && htmlSrc.includes('cartStripeFailStage') && htmlSrc.includes('ref: ') && htmlSrc.includes('function cartConfigFetch(') && htmlSrc.includes('config timeout'));
   // --- hosted PAY: session for the deposit, NO order before verify, settle via hosted-confirm, exactly once ---
@@ -8675,7 +8675,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v102 statics: the chat widget ships in the shell (fab + panel) and the client posts to the assistant endpoints', shellSrc.includes('id="assistantPanel"') && shellSrc.includes('id="assistantFab"') && appJsSrc.includes('/api/assistant/message') && appJsSrc.includes('/api/assistant/photo') && appJsSrc.includes('ghsMenuLang'));
   t('v102 statics: the assistant panel is dark brand (never white) with the brand red', appCssSrc.includes('#assistantPanel') && appCssSrc.includes('background:#101013') && appCssSrc.includes('#e42535'));
   t('v102 statics: server assistant prices ONLY from SERVER_MENU via serverMenuTotals + depositSplit (no hardcode)', serverSrc.includes('function assistantQuoteFor') && serverSrc.includes('serverMenuTotals(serviceId') && serverSrc.includes('depositSplit(Math.round(due * 100))'));
-  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v128)', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v129)', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 }
 
 // ---------------- v122: LIGHTS PHOTO-FIRST (Gabriel, 2026-11-27) ----------------
@@ -8706,7 +8706,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   t('v122 statics: server carries the photo-first lights rule and reads the starting prices from SERVER_MENU', serverSrc.includes('lights_photo_quote') && serverSrc.includes('function assistantLightsReply') && serverSrc.includes("SERVER_MENU['holiday-lights']") && serverSrc.includes("SERVER_MENU['holiday-lights-two-story']"));
   t('v122 statics: menu metas state the standard-roofline condition EN+ES (no more flat Book early on lights)', appJsSrc.includes('Standard roofline — steep roofs priced by photo') && appJsSrc.includes('Techo estándar — inclinados se cotizan con foto') && !appJsSrc.includes('Book early') && !appJsSrc.includes('Reserva temprano'));
-  t('v122 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v122 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 }
 
 // ---------------- v105: JUNK PACKAGE (5 new services + /junk-removal + bot routes + IndexNow) ----------------
@@ -8875,7 +8875,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const sitemapWww107 = await fetch(BASE + '/sitemap-www.xml');
   t('v107 robots: /sitemap-www.xml route still serves 200 (door kept, just not advertised in robots.txt)',
     sitemapWww107.status === 200);
-  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v128)', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v129)', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 }
 
 // ---------------- v108: CART RESCUE PANEL ----------------
@@ -8969,7 +8969,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   // --- statics ---
   t('v108 statics: server rescue rows + listing endpoint + manual remind route wired to the existing cart_reminder mechanism', serverSrc.includes('function cartRescueRows()') && serverSrc.includes("p === '/api/admin/cart-rescue'") && serverSrc.includes('cartRemindMatch') && (serverSrc.match(/sendAutomation\('cart_reminder', \{ cart: publicCart\(c\) \}\)/g) || []).length >= 2);
   t('v108 statics: admin rescue section + loader + remind action wired in the client (EN+ES labels)', htmlSrc.includes('id="adminCartRescue"') && appJsSrc.includes('function loadAdminCartRescue(') && appJsSrc.includes('function cartRescueRemind(') && appJsSrc.includes('Cart rescue') && appJsSrc.includes('Rescate de carritos') && appJsSrc.includes('loadAdminCartRescue();'));
-  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v128)', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v129)', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   try { child9.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9169,7 +9169,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
     serverSrc.includes('function cartReminderText(') && serverSrc.includes('textReminder: cartReminderText(c)') && serverSrc.includes('cartRemindTextMatch') && serverSrc.includes("audit(user, 'cart.reminder_text'"));
   t('v110 statics: client Copy-text action + cache + EN/ES labels wired in the rescue panel',
     appJsSrc.includes('function cartRescueText(') && appJsSrc.includes('cartRescueRowsCache') && appJsSrc.includes('Copy text') && appJsSrc.includes('Copiar texto') && appJsSrc.includes('remind-text'));
-  t('v110 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v110 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   try { child10.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9195,7 +9195,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v111 doors: served pages carry the CONFIGURED review link + the photo-estimate deep link (placeholders fully substituted, EN+ES) + the since-2020 footer line', door111.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111.includes('/#estimate') && !door111.includes('%%REVIEW%%') && !door111.includes('%%ESTIMATE%%') && door111.includes('Free photo estimate') && door111.includes('Estimado gratis por foto') && door111.includes('Operating since 2020') && door111b.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111b.includes('/#estimate'));
   t('v111 statics: the shell head no longer loads Stripe.js or Leaflet synchronously, and the lazy injectors own them (Stripe at the payment step, Leaflet JS+CSS at the first map)', !shellSrc.includes('js.stripe.com') && !shellSrc.includes('leaflet') && appJsSrc.includes("if (pk && typeof Stripe === 'undefined') await loadStripeJs();") && appJsSrc.includes('leaflet@1.9.4/dist/leaflet.css') && appJsSrc.includes('ensureLeaflet().then(function (ok)'));
   t('v111 statics: the #estimate deep link is wired (hash consumer -> goFreeEstimate) and the homepage footer explore block links all 20 doors + the reviews link + since-2020', appJsSrc.includes('function checkEstimateHash(') && appJsSrc.includes("location.hash || '') !== '#estimate'") && appJsSrc.includes('checkEstimateHash();') && ['/homecare', '/plus', '/plus2', '/yard', '/junk-removal', '/tree', '/handyman-fairfield', '/handyman-suisun-city', '/handyman-vacaville', '/handyman-vallejo', '/handyman-benicia', '/handyman-napa', '/handyman-concord', '/handyman-antioch', '/carpentry-fairfield', '/electrical-fairfield', '/plumbing-fairfield', '/yard-work-fairfield', '/mobile-mechanic-fairfield'].every(u => appJsSrc.includes('href="' + u + '"') || appJsSrc.includes("'" + u + "'")) && appJsSrc.includes('GOOGLE_REVIEW_URL') && appJsSrc.includes("footSince: 'Operating since 2020'") && appJsSrc.includes("footSince: 'Operando desde 2020'"));
-  t('v111 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v111 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 }
 
 // ---------------- v112: INSTALL PAGE — iOS GUIDED SHEET ----------------
@@ -9210,7 +9210,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v112 statics: the dead scroll-to-bottom fallback is GONE; a promptless tap opens the sheet on iOS and scroll+flashes the visitor own card elsewhere', !instFn112.includes('document.body.scrollHeight') && instFn112.includes('sheet.style.display="block"') && instFn112.includes('getElementById("myCard")') && instFn112.includes('classList.add("flash")'));
   t('v112 statics: non-Safari iOS browsers are detected (CriOS/FxiOS/Edge/in-app) so the sheet can demand Safari first', instFn112.includes('var notSafari=/crios|fxios|edgios|opios|fbav|fban|instagram|micromessenger/i'));
   t('v112 statics: platformCards tags the visitor own (first) card id=myCard in both orders', serverSrc.includes("card(T.iosH, T.iosSteps, 'myCard')") && serverSrc.includes("card(T.androidH, T.androidSteps, 'myCard')"));
-  t('v112 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v112 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   const instIos112 = await (await fetch(BASE + '/instalar', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } })).text();
   t('v112 http: /instalar for an iPhone UA serves the sheet and puts id=myCard on the FIRST card (the iOS one)', instIos112.includes('id="iosSheet"') && instIos112.indexOf('id="myCard"') > -1 && instIos112.indexOf('id="myCard"') < instIos112.indexOf('On Android') && instIos112.includes('On iPhone / iPad (Safari)'));
   const instEs112 = await (await fetch(BASE + '/instalar?lang=es')).text();
@@ -9406,7 +9406,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   // --- statics ---
   t('v124 statics: embedded endpoints + settle helper + PI kind wired in the server', serverSrc.includes('/embedded-checkout') && serverSrc.includes('/embedded-confirm') && serverSrc.includes('function settleCartLinkEmbedded(') && serverSrc.includes('cart-link-embedded') && serverSrc.includes('function supersedeCartLinkEmbedded('));
-  t('v124 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v124 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
 }
 
 
@@ -9570,7 +9570,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v118 statics: server CRM block + endpoints + stages wired', serverSrc.includes("p === '/api/admin/crm'") && serverSrc.includes('function crmFicha(') && serverSrc.includes('function crmCustomers(') && serverSrc.includes("'deposito_pendiente'") && serverSrc.includes("audit(user, 'crm.update'"));
   t('v118 statics: admin Clientes/CRM panel + ficha wired in the client (EN/ES labels, loadAdmin hook)', appJsSrc.includes('function loadAdminCrm(') && appJsSrc.includes('function openCrmFicha(') && appJsSrc.includes('loadAdminCrm();') && appJsSrc.includes('Depósito pendiente') && shellSrc.includes('id="adminCrm"') && shellSrc.includes('id="admSecCrm"'));
-  t('v118 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v118 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   try { child18.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9650,7 +9650,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v119 statics: server lead endpoints + manual merge wired', serverSrc.includes("p === '/api/admin/crm/leads'") && serverSrc.includes('function crmManualEntry(') && serverSrc.includes('function crmAllCustomers(') && serverSrc.includes("audit(user, 'crm.lead.create'") && serverSrc.includes("audit(user, 'crm.lead.delete'"));
   t('v119 statics: admin add-lead form + manual badge + delete wired in the client (ADM119 EN/ES)', appJsSrc.includes('function toggleCrmLeadForm(') && appJsSrc.includes('function createCrmLead(') && appJsSrc.includes('function deleteCrmLead(') && appJsSrc.includes('ADM119') && appJsSrc.includes('Agregar lead') && appJsSrc.includes('/api/admin/crm/leads'));
-  t('v119 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v119 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   try { child19.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9721,7 +9721,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v120 statics: server follow-up text builders wired (v110 reuse + review URL helper)', serverSrc.includes('function crmFollowUpTexts(') && serverSrc.includes('cartReminderText(best)') && serverSrc.includes('function crmReviewText(') && serverSrc.includes('followUpTexts: crmFollowUpTexts(e)'));
   t('v120 statics: admin Seguimiento block + copy wired in the client (ADM120 EN/ES)', appJsSrc.includes('ADM120') && appJsSrc.includes('function copyCrmFuText(') && appJsSrc.includes('function crmFuTextsHtml120(') && appJsSrc.includes('Textos de seguimiento') && appJsSrc.includes('followUpTexts'));
-  t('v120 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v120 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   try { child20.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -10076,7 +10076,7 @@ try { resendMock.close(); } catch (e) {}
   t('v125 1.5 statics: client carries the thread on both sides (dispatcher room + admin panel)', htmlSrc.includes('id="dispatchThread"') && appJsSrc.includes('function sendDispMsg125(') && appJsSrc.includes('function sendAdminDispMsg125(') && appJsSrc.includes('function readFilesAsData125('));
   t('v125 p2 statics: server carries the live queue, the work orders and the 25-mile matcher', serverSrc.includes('function dispatchQueueSections(') && serverSrc.includes('function createWorkOrder(') && serverSrc.includes('WO_RADIUS_MILES = 25') && serverSrc.includes("p === '/api/dispatch/work-orders'") && serverSrc.includes("p === '/api/admin/work-orders'") && serverSrc.includes('function techsInRadiusForWo(') && serverSrc.includes("'workorder.status'"));
   t('v125 p2 statics: client carries the queue sections, the WO rooms and the WO map on both sides', htmlSrc.includes('id="dispatchWorkOrders"') && htmlSrc.includes('id="adminWorkOrders"') && appJsSrc.includes('function loadDispatchWorkOrders125(') && appJsSrc.includes('function loadAdminWorkOrders125(') && appJsSrc.includes('function toggleWoMap125(') && appJsSrc.includes('function createDispatchWo125(') && appJsSrc.includes('function dispQueueSection125('));
-  t('v125 statics: SW cache bumped to ghs-app-v128', swSrc.includes("const CACHE = 'ghs-app-v128'"));
+  t('v125 statics: SW cache bumped to ghs-app-v129', swSrc.includes("const CACHE = 'ghs-app-v129'"));
   // ================= v125 PART 4 — TECH OFFERS + ASSIGNMENT =================
   const D41 = (await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } })).j.token;
   const D42 = (await req21('POST', '/api/login', { body: { email: 'disp221@t.local', password: mk2.j.tempPassword } })).j.token;
@@ -10279,6 +10279,120 @@ try { resendMock.close(); } catch (e) {}
   t('v125 track statics: server carries the token, the public page and the link minters', serverSrc.includes("linkId('TRK')") && serverSrc.includes('function trackPageHtml(') && serverSrc.includes('trackApiMatch') && serverSrc.includes("'/api/dispatch/track-link'"));
   t('v125 p4-6 statics: client carries the offer panels, the ledger books, the escalation buttons and the two links', appJsSrc.includes('function woOffersHtml125(') && appJsSrc.includes('function loadDispatchLedger125(') && appJsSrc.includes('function loadAdminDispatchLedger125(') && appJsSrc.includes('function escalate125(') && appJsSrc.includes('function jobLink125(') && appJsSrc.includes('function loadWorkerOffers125(') && appJsSrc.includes('ghsPendingWjob') && htmlSrc.includes('id="dispatchLedger"') && htmlSrc.includes('id="adminDispatchLedger"') && htmlSrc.includes('id="adminDispatchEscalations"') && htmlSrc.includes('id="dispEscThreadBtn"'));
   try { child21.kill('SIGTERM'); } catch (e) {}
+}
+
+// ---------------- v129: CART LIFECYCLE — 14-day auto-archive + revive ----------------
+{
+  const DATA_FILE129 = '/tmp/ghs-v17-test/data-v129.json';
+  const BASE129 = 'http://127.0.0.1:9001';
+  const env129 = { PORT: '9001', DATA_FILE: DATA_FILE129, NOMINATIM_BASE: 'http://127.0.0.1:8986', SSE_HEARTBEAT_MS: '300', SUPABASE_URL: '', SUPABASE_SERVICE_KEY: '', STRIPE_SECRET_KEY: 'sk_test_mock', STRIPE_API_BASE: 'http://127.0.0.1:8980/v1', STRIPE_PRICE_HOMECARE: 'price_hc_mock', STRIPE_WEBHOOK_SECRET: 'whsec_mock_test', RESEND_API_KEY: 're_mock', RESEND_API_BASE: 'http://127.0.0.1:8981', FOLLOWUP_THROTTLE_MS: '300', EST_REMIND_THROTTLE_MS: '300' };
+  try { fs.unlinkSync(DATA_FILE129); } catch (e) {}
+  let child129 = spawn('node', ['server.js'], { cwd: APP_DIR, env: Object.assign({}, process.env, env129), stdio: ['ignore', 'pipe', 'pipe'] });
+  child129.stderr.on('data', d => process.stderr.write('[app129] ' + d));
+  async function req129(method, p, opts = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (opts.token) headers.Authorization = 'Bearer ' + opts.token;
+    const r = await fetch(BASE129 + p, { method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    return { status: r.status, j };
+  }
+  async function waitUp129() { for (let i = 0; i < 60; i++) { try { const r = await fetch(BASE129 + '/api/health'); if (r.ok) return true; } catch (e) {} await sleep(250); } return false; }
+  t('v129 app: the cart-lifecycle instance boots', await waitUp129());
+  await req129('POST', '/api/setup-admin', { body: { name: 'Team Admin', email: 'admin129@t.local', phone: '(707) 555-0000', password: 'adminpass1' } });
+  const A129 = (await req129('POST', '/api/login', { body: { email: 'admin129@t.local', password: 'adminpass1' } })).j.token;
+  const ADM129ID = (await req129('GET', '/api/me', { token: A129 })).j.user.id;
+  await req129('POST', '/api/signup', { body: { name: 'Old Olga', email: 'old129@t.local', phone: '(707) 555-0129', password: 'custpass129', role: 'customer' } });
+  const C129 = (await req129('POST', '/api/login', { body: { email: 'old129@t.local', password: 'custpass129' } })).j.token;
+  // an estimate through the real API for the validity-note checks
+  const estReq129 = await req129('POST', '/api/requests', { body: { customerName: 'Est Erin', customerEmail: 'est129@t.local', customerPhone: '(707) 555-0130', service: 'Faucet repair', description: 'drips', city: 'Fairfield', address: '1 Main St', when: 'Tomorrow', estimateType: 'photo' } });
+  const EST129ID = estReq129.j.request.id;
+  await req129('PATCH', '/api/requests/' + EST129ID, { token: A129, body: { estimate: { items: [{ description: 'Faucet swap — labor', qty: 1, unitPrice: 250, type: 'labor' }], asap: false, discountPct: 0, credit: 0, bookingDue: null, validUntil: '', photos: [] } } });
+  // --- kill, seed carts at controlled ages, respawn ---
+  try { child129.kill('SIGTERM'); } catch (e) {}
+  await sleep(600);
+  const agoH129 = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
+  const seed129 = JSON.parse(fs.readFileSync(DATA_FILE129, 'utf8'));
+  if (!Array.isArray(seed129.carts)) seed129.carts = [];
+  const seedCart129 = (o) => seed129.carts.push(Object.assign({ items: [{ serviceId: 'tv-mounting', name: 'TV Mounting', qty: 1, unitPrice: 125, lineTotal: 125, memberUnit: 100 }], listTotal: 125, memberTotal: 100, note: '', customerName: 'Seed129', customerPhone: '', customerEmail: '', lang: 'en', payFull: false, status: 'open', customer: null, memberApplied: false, payPi: '', payment: null, requestId: '', paidAt: null, createdBy: ADM129ID, createdAt: agoH129(15 * 24) }, o));
+  seedCart129({ id: 'CRT-129OLD', customerName: 'Old Olga', customerPhone: '(707) 555-0129', customerEmail: 'old129@t.local', listTotal: 1000, memberTotal: 800, createdAt: agoH129(15 * 24) });
+  seedCart129({ id: 'CRT-129ES', customerName: 'Elena Es', customerEmail: 'es129@t.local', lang: 'es', listTotal: 500, memberTotal: 400, createdAt: agoH129(20 * 24) });
+  seedCart129({ id: 'CRT-129REV', customerName: 'Rev Rosa', customerEmail: 'rev129@t.local', listTotal: 400, memberTotal: 320, createdAt: agoH129(16 * 24) });
+  seedCart129({ id: 'CRT-129PAY', customerName: 'Pay Pablo', customerEmail: 'pay129@t.local', listTotal: 1000, memberTotal: 800, createdAt: agoH129(16 * 24) });
+  seedCart129({ id: 'CRT-129EMB', customerName: 'Emb Emma', customerEmail: 'emb129@t.local', listTotal: 250, memberTotal: 200, createdAt: agoH129(16 * 24) });
+  seedCart129({ id: 'CRT-129OUT', customerName: 'Out Oscar', customerEmail: 'out129@t.local', listTotal: 600, memberTotal: 480, createdAt: agoH129(14 * 24 + 2) });
+  seedCart129({ id: 'CRT-129IN', customerName: 'In Ingrid', customerEmail: 'in129@t.local', listTotal: 300, memberTotal: 240, createdAt: agoH129(14 * 24 - 2), remindedAt: agoH129(24) });
+  seedCart129({ id: 'CRT-129EDGE', customerName: 'Edge Ed', customerEmail: 'edge129@t.local', listTotal: 250, memberTotal: 200, createdAt: agoH129(13 * 24 + 23), remindedAt: agoH129(24) });
+  seedCart129({ id: 'CRT-129PAID', customerName: 'Paid Pete', customerEmail: 'paid129@t.local', status: 'paid', requestId: 'GHS-129X', paidAt: agoH129(24), listTotal: 500, memberTotal: 400, createdAt: agoH129(30 * 24), payment: { depositCents: 20000, balanceCents: 30000, amountCents: 50000 } });
+  seedCart129({ id: 'CRT-129DEP', customerName: 'Dep Dana', customerEmail: 'dep129@t.local', listTotal: 500, memberTotal: 400, createdAt: agoH129(30 * 24), payment: { depositCents: 20000, balanceCents: 30000, amountCents: 50000 } });
+  seedCart129({ id: 'CRT-129CXL', customerName: 'Cxl Carl', customerEmail: 'cxl129@t.local', status: 'cancelled', listTotal: 500, memberTotal: 400, createdAt: agoH129(30 * 24) });
+  fs.writeFileSync(DATA_FILE129, JSON.stringify(seed129));
+  child129 = spawn('node', ['server.js'], { cwd: APP_DIR, env: Object.assign({}, process.env, env129), stdio: ['ignore', 'pipe', 'pipe'] });
+  child129.stderr.on('data', d => process.stderr.write('[app129] ' + d));
+  t('v129 app: respawned on the seeded file', await waitUp129());
+  const A129B = (await req129('POST', '/api/login', { body: { email: 'admin129@t.local', password: 'adminpass1' } })).j.token;
+  const C129B = (await req129('POST', '/api/login', { body: { email: 'old129@t.local', password: 'custpass129' } })).j.token;
+  const disk129 = () => JSON.parse(fs.readFileSync(DATA_FILE129, 'utf8'));
+  const cart129 = (id) => disk129().carts.find(c => c.id === id) || {};
+  const mailsTo129 = async (email) => (await mockEmails()).filter(e => JSON.stringify(e.to || '').includes(email));
+  // --- lazy archival on the rescue read: live vs archived split + totals ---
+  const rescue129 = (await req129('GET', '/api/admin/cart-rescue', { token: A129B })).j;
+  t('v129 rescue: only the 2 in-window carts stay live (13d23h + 14d-2h) — $100 deposits waiting', rescue129.count === 2 && rescue129.totalDepositDue === 100 && (rescue129.carts || []).every(r => ['CRT-129IN', 'CRT-129EDGE'].includes(r.id)));
+  t('v129 rescue: the 6 stale unpaid carts (15d/16d/16d/16d/20d/14d+2h) sit in the archived section, excluded from live totals', rescue129.archivedCount === 6 && (rescue129.archivedCarts || []).map(r => r.id).sort().join(',') === 'CRT-129EMB,CRT-129ES,CRT-129OLD,CRT-129OUT,CRT-129PAY,CRT-129REV' && rescue129.archivedTotalDepositDue === 1450);
+  t('v129 archive: status archived + archivedAt stamped on disk; paid/deposit-recorded/cancelled carts untouched', cart129('CRT-129OLD').status === 'archived' && !!cart129('CRT-129OLD').archivedAt && cart129('CRT-129PAID').status === 'paid' && cart129('CRT-129DEP').status === 'open' && cart129('CRT-129CXL').status === 'cancelled' && cart129('CRT-129IN').status === 'open');
+  t('v129 archive: archived rows carry no reminder text (no outbound channel for archived carts)', (rescue129.archivedCarts || []).every(r => !r.textReminder) && (rescue129.carts || []).every(r => !!r.textReminder));
+  const archivedAt129 = cart129('CRT-129OLD').archivedAt;
+  await req129('GET', '/api/admin/cart-rescue', { token: A129B });
+  await req129('GET', '/api/admin/crm', { token: A129B });
+  t('v129 archive: idempotent — re-reads never re-stamp archivedAt and audit holds ONE cart.archive per cart', cart129('CRT-129OLD').archivedAt === archivedAt129 && (disk129().auditLog || []).filter(e => e.action === 'cart.archive' && e.target === 'CRT-129OLD').length === 1);
+  // --- CRM: customer + history stay, deposit follow-up/stage drop ---
+  const crm129 = (await req129('GET', '/api/admin/crm', { token: A129B })).j;
+  const olga129 = (crm129.customers || []).find(c => c.email === 'old129@t.local') || {};
+  t('v129 CRM: archived customer stays in the CRM, stage falls back to cotizado (not deposito_pendiente), openDepositDue $0', !!olga129.key && olga129.stageAuto === 'cotizado' && olga129.openDepositDue === 0 && olga129.carts === 1);
+  t('v129 CRM: deposit follow-up totals exclude archived carts (only the 2 live carts: 2 customers, $100)', crm129.followUps && crm129.followUps.depositCustomers === 2 && crm129.followUps.depositDue === 100);
+  const ficha129 = (await req129('GET', '/api/admin/crm/' + encodeURIComponent(olga129.key), { token: A129B })).j.customer || {};
+  t('v129 CRM ficha: cart history kept with archived status + archivedAt, depositDue $0, no deposit follow-up or follow-up text', (ficha129.carts || []).some(c => c.id === 'CRT-129OLD' && c.status === 'archived' && !!c.archivedAt && c.depositDue === 0) && !(ficha129.followUpsList || []).some(f => f.type === 'deposit') && !(ficha129.followUpTexts || {}).deposit);
+  const props129 = (await req129('GET', '/api/me/proposals', { token: C129B })).j;
+  t('v129 proposals: the archived cart leaves the customer live proposals list', !(props129.proposals || []).some(p => p.id === 'CRT-129OLD'));
+  // --- no new outbound: sweep activity sends nothing to archived customers ---
+  await req129('GET', '/api/jobs', { token: A129B });
+  await sleep(800);
+  t('v129 no-outbound: archival + sweep sent NO email to archived customers', (await mailsTo129('old129@t.local')).length === 0 && (await mailsTo129('es129@t.local')).length === 0 && (await mailsTo129('out129@t.local')).length === 0);
+  const remArch129 = await req129('POST', '/api/admin/carts/CRT-129OLD/remind', { token: A129B, body: {} });
+  const txtArch129 = await req129('POST', '/api/admin/carts/CRT-129OLD/remind-text', { token: A129B, body: {} });
+  t('v129 no-outbound: manual remind + remind-text refuse archived carts (400 both, nothing sent)', remArch129.status === 400 && txtArch129.status === 400 && (await mailsTo129('old129@t.local')).length === 0);
+  // --- validity note: cart page EN/ES + estimate page EN/ES ---
+  const adminPage129 = await (await fetch(BASE129 + '/cart/CRT-129OLD', { headers: { Authorization: 'Bearer ' + A129B } })).text();
+  t('v129 cart page: admin preview shows the archived banner + EN validity note and does NOT revive', adminPage129.includes('Archived estimate') && adminPage129.includes('Estimate valid for 14 days') && cart129('CRT-129OLD').status === 'archived');
+  const estEn129 = await (await fetch(BASE129 + '/estimate/' + EST129ID)).text();
+  const estEs129 = await (await fetch(BASE129 + '/estimate/' + EST129ID + '?lang=es')).text();
+  t('v129 estimate page: validity note in both languages (EN page + ES page, toggle dictionary carries both)', estEn129.includes('Estimate valid for 14 days') && estEs129.includes('Estimado válido por 14 días') && estEn129.includes('Estimado válido por 14 días'));
+  // --- revive by customer opening the link (ES cart) ---
+  const esPage129 = await (await fetch(BASE129 + '/cart/CRT-129ES')).text();
+  t('v129 revive-on-open: customer opening the archived ES link revives it (open, archivedAt cleared, revivedAt stamped) and sees the ES validity note + pay form', esPage129.includes('Estimado válido por 14 días') && esPage129.includes('id="payBtn"') && cart129('CRT-129ES').status === 'open' && !cart129('CRT-129ES').archivedAt && !!cart129('CRT-129ES').revivedAt);
+  const rescue129b = (await req129('GET', '/api/admin/cart-rescue', { token: A129B })).j;
+  t('v129 revive-on-open: revived cart is live again in rescue (3 live, $300 waiting) and does not instantly re-archive', rescue129b.count === 3 && rescue129b.totalDepositDue === 300 && rescue129b.archivedCount === 5 && cart129('CRT-129ES').status === 'open');
+  // --- admin manual unarchive ---
+  const unNoAuth129 = await req129('POST', '/api/admin/carts/CRT-129REV/unarchive', { body: {} });
+  const un129 = await req129('POST', '/api/admin/carts/CRT-129REV/unarchive', { token: A129B, body: {} });
+  const unAgain129 = await req129('POST', '/api/admin/carts/CRT-129REV/unarchive', { token: A129B, body: {} });
+  t('v129 unarchive: admin-only, revives to open with archivedAt cleared, second tap refused 400', (unNoAuth129.status === 401 || unNoAuth129.status === 403) && un129.status === 200 && un129.j.cart.status === 'open' && !un129.j.cart.archivedAt && !!un129.j.cart.revivedAt && unAgain129.status === 400 && cart129('CRT-129REV').status === 'open');
+  // --- revive by paying: hosted checkout on an archived cart, then settle ---
+  const co129 = await req129('POST', '/api/carts/CRT-129PAY/checkout', { body: { name: 'Pay Pablo', phone: '(707) 555-0129', email: 'pay129@t.local', address: '9 Pay St', city: 'Fairfield', when: 'Today', lang: 'en' } });
+  t('v129 revive-on-pay: hosted checkout on the archived link opens normally ($400 deposit on $1,000) and revives the cart', co129.status === 200 && co129.j.amount === 400 && !!co129.j.url && cart129('CRT-129PAY').status === 'open' && !cart129('CRT-129PAY').archivedAt);
+  const sess129 = sessionForCart('CRT-129PAY', 'payment');
+  await mockSessionPaid(sess129.id);
+  const ret129 = await fetch(BASE129 + '/cart/CRT-129PAY?paid=1&session_id=' + sess129.id);
+  const ret129h = await ret129.text();
+  const reqs129 = await req129('GET', '/api/requests', { token: A129B });
+  const conv129 = (reqs129.j.requests || []).find(x => x.menuOrder && x.menuOrder.cartId === 'CRT-129PAY');
+  t('v129 revive-on-pay: the deposit books the order exactly like a live cart (deposit state, booked page)', ret129.status === 200 && !!conv129 && conv129.payment.status === 'deposit' && conv129.payment.amountCents === 40000 && ret129h.includes('Deposit received') && cart129('CRT-129PAY').status === 'paid');
+  // --- revive by embedded checkout ---
+  const emb129 = await req129('POST', '/api/carts/CRT-129EMB/embedded-checkout', { body: { name: 'Emb Emma', phone: '(707) 555-0129', email: 'emb129@t.local', address: '7 Emb St', city: 'Fairfield', when: 'Today', lang: 'en' } });
+  t('v129 revive-on-pay: embedded checkout on an archived cart also revives + opens ($50 deposit on $250)', emb129.status === 200 && !!emb129.j.clientSecret && emb129.j.amount === 50 && cart129('CRT-129EMB').status === 'open' && !cart129('CRT-129EMB').archivedAt);
+  // --- statics ---
+  t('v129 statics: lifecycle core + lazy reads + sweep + revive doors + unarchive route wired server-side', serverSrc.includes('const CART_ARCHIVE_AFTER_MS = 14 * 24 * 3600 * 1000') && serverSrc.includes('function archiveStaleCarts()') && serverSrc.includes('function reviveArchivedCart(') && serverSrc.includes('function archivedCartRows()') && serverSrc.includes("/unarchive$/") && (serverSrc.match(/archiveStaleCarts\(\);/g) || []).length >= 5 && (serverSrc.match(/reviveArchivedCart\(/g) || []).length >= 6);
+  t('v129 statics: validity note EN+ES on cart + estimate pages; archived section + unarchive in the admin client; SW v129', serverSrc.includes("validNote: 'Estimate valid for 14 days.'") && serverSrc.includes("validNote: 'Estimado válido por 14 días.'") && appJsSrc.includes('function cartRescueUnarchive(') && appJsSrc.includes('Archived — 14+ days unpaid') && appJsSrc.includes('Archivados — 14+ días sin pagar') && appJsSrc.includes('archivedCarts') && swSrc.includes("const CACHE = 'ghs-app-v129'"));
+  try { child129.kill('SIGTERM'); } catch (e) {}
 }
 
 // ---------------- summary ----------------

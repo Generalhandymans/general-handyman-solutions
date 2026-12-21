@@ -2127,6 +2127,63 @@ function sweepEstimateReminders() {
     if (due.length) save();
   })().catch(e => console.error('estimate reminder sweep failed', e.message));
 }
+// ---------- v129: CART LIFECYCLE — 14-day auto-archive (Gabriel, 2026-12-20) ----------
+// An OPEN cart with no deposit whose estimate window has run out
+// (created — or last revived — more than 14 days ago) auto-archives:
+// status 'archived' + archivedAt stamp. Archiving is bookkeeping ONLY:
+// the cart record and the customer stay in the CRM forever (history is
+// never deleted), and NO message of any kind is sent — the existing
+// one-shot 48h reminder is untouched and nothing new goes out.
+// An archived cart drops out of every live surface by construction:
+// cart rescue + its deposit-waiting total, CRM deposit follow-ups /
+// openDepositDue / the deposito_pendiente auto-stage (crmCartDepositDue
+// already requires status 'open'), the dispatch queue's carts section
+// and the customer's own proposals list all select on 'open'.
+// The LINK still works: a customer opening or paying an archived cart
+// revives it (status back to 'open', archivedAt cleared, revivedAt
+// stamped — the revive starts a fresh 14-day window so it can never
+// instantly re-archive), and payment proceeds exactly as before. The
+// admin can also unarchive by hand from the rescue panel. Archival
+// runs lazily on the relevant reads (rescue, CRM derivation,
+// proposals, admin cart list) and rides the existing follow-up sweep;
+// it is idempotent — an archived cart is never re-stamped.
+const CART_ARCHIVE_AFTER_MS = 14 * 24 * 3600 * 1000;
+function cartLifecycleAnchorMs(c) {
+  let anchor = NaN;
+  for (const v of [c && c.createdAt, c && c.revivedAt]) {
+    const t = v ? new Date(v).getTime() : NaN;
+    if (!isNaN(t) && (isNaN(anchor) || t > anchor)) anchor = t;
+  }
+  return anchor;
+}
+function cartIsStaleUnpaid(c, nowMs) {
+  if (!c || c.status !== 'open' || c.requestId) return false;
+  if (c.payment && Number(c.payment.depositCents) > 0) return false;
+  const anchor = cartLifecycleAnchorMs(c);
+  if (isNaN(anchor)) return false;
+  return (nowMs || Date.now()) - anchor > CART_ARCHIVE_AFTER_MS;
+}
+function archiveStaleCarts() {
+  const nowMs = Date.now();
+  let changed = 0;
+  for (const c of cartsOf()) {
+    if (!cartIsStaleUnpaid(c, nowMs)) continue;
+    c.status = 'archived';
+    c.archivedAt = new Date(nowMs).toISOString();
+    audit(null, 'cart.archive', c.id, 'auto-archived after 14 days unpaid (estimate valid for 14 days) — customer + history stay in the CRM, link still revives');
+    changed++;
+  }
+  if (changed) save();
+  return changed;
+}
+function reviveArchivedCart(c, actor, why) {
+  if (!c || c.status !== 'archived') return false;
+  c.status = 'open';
+  c.archivedAt = null;
+  c.revivedAt = new Date().toISOString();
+  audit(actor || null, 'cart.revive', c.id, 'archived cart revived (' + (why || 'link opened') + ') — fresh 14-day window');
+  return true;
+}
 // ---------- v80.15 SEGUIMIENTO: one-shot follow-up sweeps ----------
 // Gabriel's queue (approved 2026-11-01): the same approved in-server
 // pattern as the v45 estimate reminder and the v80.14 daily snapshot —
@@ -2153,6 +2210,7 @@ function sweepFollowups() {
   lastFollowupSweep = now;
   (async () => {
     let dirty = false;
+    archiveStaleCarts(); // v129: stale unpaid carts archive first — an archived cart is never reminded (and archival itself sends nothing)
     const dueCarts = cartsOf().filter(c => {
       if (!c || c.status !== 'open' || c.remindedAt || c.requestId) return false;
       if (c.payment && Number(c.payment.depositCents) > 0) return false;
@@ -3289,6 +3347,7 @@ function proposalBelongsTo(obj, kind, u) {
   return obj.customerId === u.id || ((obj.customerEmail || '').toLowerCase() !== '' && (obj.customerEmail || '').toLowerCase() === (u.email || '').toLowerCase());
 }
 function proposalsForUser(u) {
+  archiveStaleCarts(); // v129: a stale unpaid proposal leaves the customer's live list (the link itself still revives it)
   const out = [];
   for (const c of cartsOf()) {
     const balDue = c.status === 'paid' && c.payment && Number(c.payment.balanceCents) > 0 && !c.payment.balanceAt;
@@ -3331,7 +3390,7 @@ function workerBlockedPage(res, what) {
 }
 function cartLink(c) { return appBase() + '/cart/' + c.id; }
 function publicCart(c) {
-  return { id: c.id, status: c.status, items: c.items || [], listTotal: c.listTotal || 0, memberTotal: c.memberTotal || 0, note: c.note || '', customerName: c.customerName || '', customerPhone: c.customerPhone || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', lang: c.lang === 'es' ? 'es' : 'en', memberApplied: !!c.memberApplied, payFull: !!c.payFull, payFullEffective: cartPayFull(c), requestId: c.requestId || '', link: cartLink(c), createdAt: c.createdAt || '', paidAt: c.paidAt || null, payState: (c.payment && Number(c.payment.depositCents) > 0) ? { deposit: Number(c.payment.depositCents) / 100, balance: Number(c.payment.balanceCents) / 100, total: Number(c.payment.amountCents) / 100, balancePaid: !!c.payment.balanceAt, balanceVoid: !!(c.payment && c.payment.balanceVoid), balanceVia: (c.payment && c.payment.balanceVia) || '', adjustments: (c.payment.adjustments || []).map(a => ({ delta: a.deltaCents / 100, note: a.note || '', kind: a.kind || '', at: a.at || '' })) } : null };
+  return { id: c.id, status: c.status, items: c.items || [], listTotal: c.listTotal || 0, memberTotal: c.memberTotal || 0, note: c.note || '', customerName: c.customerName || '', customerPhone: c.customerPhone || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', lang: c.lang === 'es' ? 'es' : 'en', memberApplied: !!c.memberApplied, payFull: !!c.payFull, payFullEffective: cartPayFull(c), requestId: c.requestId || '', link: cartLink(c), createdAt: c.createdAt || '', paidAt: c.paidAt || null, archivedAt: c.archivedAt || null, revivedAt: c.revivedAt || null, payState: (c.payment && Number(c.payment.depositCents) > 0) ? { deposit: Number(c.payment.depositCents) / 100, balance: Number(c.payment.balanceCents) / 100, total: Number(c.payment.amountCents) / 100, balancePaid: !!c.payment.balanceAt, balanceVoid: !!(c.payment && c.payment.balanceVoid), balanceVia: (c.payment && c.payment.balanceVia) || '', adjustments: (c.payment.adjustments || []).map(a => ({ delta: a.deltaCents / 100, note: a.note || '', kind: a.kind || '', at: a.at || '' })) } : null };
 }
 // ---------- v108: CART RESCUE rows (admin) ----------
 // Gabriel's rescue list: every cart still OPEN with no deposit recorded
@@ -3346,16 +3405,34 @@ function publicCart(c) {
 // (cartReminderText — same values, the cart's language), the text
 // stamp (lastManualTextAt) and the manual text count, so the panel
 // can reach the phone-only carts the email channel cannot.
+function cartRescueRow(c, now, archived) {
+  const total = c.memberApplied ? (Number(c.memberTotal) || 0) : (Number(c.listTotal) || 0);
+  const createdMs = c.createdAt ? new Date(c.createdAt).getTime() : NaN;
+  const row = { id: c.id, status: c.status, customerName: c.customerName || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', customerPhone: c.customerPhone || '', total, depositDue: cartSplit(c, Math.round(total * 100)).depositCents / 100, createdAt: c.createdAt || '', ageDays: isNaN(createdMs) ? 0 : Math.max(0, Math.floor((now - createdMs) / 86400000)), remindedAt: c.remindedAt || null, manualReminders: Number(c.manualReminderCount) || 0, link: cartLink(c), textedAt: c.lastManualTextAt || null, manualTexts: Number(c.manualTextCount) || 0, archivedAt: c.archivedAt || null };
+  // v129: the ready-to-copy reminder text rides ONLY on live rows — an
+  // archived cart gets no reminder channel of any kind.
+  if (!archived) Object.assign(row, { textReminder: cartReminderText(c) });
+  return row;
+}
 function cartRescueRows() {
+  archiveStaleCarts(); // v129 lazy archival: >14d unpaid leaves the live list + its totals before they are computed
   const now = Date.now();
   return cartsOf()
     .filter(c => c && c.status === 'open' && !(c.payment && Number(c.payment.depositCents) > 0))
-    .map(c => {
-      const total = c.memberApplied ? (Number(c.memberTotal) || 0) : (Number(c.listTotal) || 0);
-      const createdMs = c.createdAt ? new Date(c.createdAt).getTime() : NaN;
-      return { id: c.id, customerName: c.customerName || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', customerPhone: c.customerPhone || '', total, depositDue: cartSplit(c, Math.round(total * 100)).depositCents / 100, createdAt: c.createdAt || '', ageDays: isNaN(createdMs) ? 0 : Math.max(0, Math.floor((now - createdMs) / 86400000)), remindedAt: c.remindedAt || null, manualReminders: Number(c.manualReminderCount) || 0, link: cartLink(c), textReminder: cartReminderText(c), textedAt: c.lastManualTextAt || null, manualTexts: Number(c.manualTextCount) || 0 };
-    })
+    .map(c => cartRescueRow(c, now, false))
     .sort((a, b) => b.depositDue - a.depositDue);
+}
+// v129: the archived section of the rescue panel — separate count and
+// rows, never mixed into the live count or the deposit-waiting total.
+// The depositDue here is what WOULD be due if the customer revives the
+// link; it is informational only and excluded from every live total.
+function archivedCartRows() {
+  archiveStaleCarts();
+  const now = Date.now();
+  return cartsOf()
+    .filter(c => c && c.status === 'archived' && !(c.payment && Number(c.payment.depositCents) > 0))
+    .map(c => cartRescueRow(c, now, true))
+    .sort((a, b) => String(b.archivedAt || '').localeCompare(String(a.archivedAt || '')));
 }
 // ---------- v118: CRM — permanent customer layer (Gabriel, 2026-11-22) ----------
 // "Nuestro sistema incluye CRM, para siempre": every customer saved by
@@ -3392,6 +3469,7 @@ function crmZoneFromAddress(addr) {
 // One merged entry per customer. Key: 'u:<userId>' for account holders,
 // else 'e:<email>', else 'p:<phone10>', else 'n:<name>'.
 function crmCustomers() {
+  archiveStaleCarts(); // v129 lazy archival: CRM stages/follow-ups/totals (and the dispatch queue built on them) never count a >14d unpaid cart as deposit-pending; the customer + cart history stay right here
   const byKey = new Map();
   const custUsers = (db.users || []).filter(u => u && u.role === 'customer');
   const byId = new Map(custUsers.map(u => [u.id, u]));
@@ -3525,7 +3603,7 @@ function crmFicha(e) {
   const row = crmRow(e);
   const carts = e.carts.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(c => ({
     id: c.id, status: c.status, total: crmCartTotal(c), listTotal: Number(c.listTotal) || 0, memberTotal: Number(c.memberTotal) || 0,
-    depositDue: crmCartDepositDue(c), requestId: c.requestId || '', link: cartLink(c), createdAt: c.createdAt || '', paidAt: c.paidAt || null,
+    depositDue: crmCartDepositDue(c), requestId: c.requestId || '', link: cartLink(c), createdAt: c.createdAt || '', paidAt: c.paidAt || null, archivedAt: c.archivedAt || null,
     items: (c.items || []).map(it => ({ name: it.name || it.serviceId || '', qty: it.qty || 1 }))
   }));
   const orders = e.orders.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).map(r => ({
@@ -4094,6 +4172,7 @@ function settleCartPayment(c, payInfo) {
   payInfo = payInfo || {};
   const cents = Math.round(Number(payInfo.amountCents) || 0);
   if (!c || !(cents > 0)) return false;
+  reviveArchivedCart(c, null, 'payment landed'); // v129: money arriving on an archived cart (session opened before archival, webhook, embedded confirm) revives it and converts normally below
   if (c.status === 'open' && c.pendingJoin && cents === Math.round(Number(c.pendingJoin.depositCents) || 0) + Math.round(Number(c.pendingJoin.planCents) || 0)) {
     // v70: the combined join+deposit session — its amount_total is the
     // DEPOSIT plus the plan's first charge ($0 under a free-month
@@ -5177,7 +5256,7 @@ function estimatePageHtml(r, user, langOverride, notice) {
       laborSubtotal: 'Labor subtotal', materials: 'Materials', subtotal: 'Subtotal', total: 'Total',
       asap: 'ASAP / Emergency (+25%)', memberDisc: 'HomeCare member discount', discount: 'Discount', credit: 'Appointment credit',
       dueToBook: 'Due to book:', balanceAt: 'Balance at completion:', matVarNote: 'Materials are estimated at today\'s prices. If the actual materials cost differs, your final balance is adjusted to the real cost — receipts available, never an extra labor charge.', teamNote: 'Team note:',
-      validUntil: 'Valid until', expiredH: 'This estimate has expired', expiredBody: 'The price window on this estimate closed. Text or call (707) 862-3773 and the Team will send you a fresh one — usually the same day.',
+      validUntil: 'Valid until', validNote: 'Estimate valid for 14 days.', expiredH: 'This estimate has expired', expiredBody: 'The price window on this estimate closed. Text or call (707) 862-3773 and the Team will send you a fresh one — usually the same day.',
       laborNote: 'Labor only — you buy materials/parts unless the Team says otherwise in writing.', materialsNote: 'Materials are included in this estimate.',
       photosH: 'Photos from the Team', optionsH: 'Choose your option', regularWord: 'Regular', memberWord: 'HomeCare member',
       questions: 'Questions? Text or call (707) 862-3773.',
@@ -5207,7 +5286,7 @@ function estimatePageHtml(r, user, langOverride, notice) {
       laborSubtotal: 'Subtotal de mano de obra', materials: 'Materiales', subtotal: 'Subtotal', total: 'Total',
       asap: 'ASAP / Emergencia (+25%)', memberDisc: 'Descuento de miembro HomeCare', discount: 'Descuento', credit: 'Crédito de la cita',
       dueToBook: 'Para apartar:', balanceAt: 'Saldo al terminar:', matVarNote: 'Los materiales se estiman a precios de hoy. Si el costo real de los materiales varía, tu saldo final se ajusta al costo real — recibos disponibles, nunca un cargo extra de mano de obra.', teamNote: 'Nota del Equipo:',
-      validUntil: 'Válido hasta el', expiredH: 'Este estimado ya venció', expiredBody: 'La ventana de precio de este estimado cerró. Manda un texto o llama al (707) 862-3773 y el Equipo te envía uno nuevo — normalmente el mismo día.',
+      validUntil: 'Válido hasta el', validNote: 'Estimado válido por 14 días.', expiredH: 'Este estimado ya venció', expiredBody: 'La ventana de precio de este estimado cerró. Manda un texto o llama al (707) 862-3773 y el Equipo te envía uno nuevo — normalmente el mismo día.',
       laborNote: 'Solo mano de obra — tú compras los materiales y piezas, a menos que el Equipo diga lo contrario por escrito.', materialsNote: 'Los materiales están incluidos en este estimado.',
       photosH: 'Fotos del Equipo', optionsH: 'Elige tu opción', regularWord: 'Normal', memberWord: 'Miembro HomeCare',
       questions: '¿Preguntas? Manda un texto o llama al (707) 862-3773.',
@@ -5374,6 +5453,7 @@ function estimatePageHtml(r, user, langOverride, notice) {
     + '<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:10px"><tr><th style="text-align:left;padding:8px" data-i18n="thWork">' + S.thWork + '</th><th style="padding:8px" data-i18n="thQty">' + S.thQty + '</th><th style="text-align:right;padding:8px" data-i18n="thEach">' + S.thEach + '</th><th style="text-align:right;padding:8px" data-i18n="thLine">' + S.thLine + '</th></tr>' + rows + '</table>'
     + sums
     + (disp.validUntil && !expired ? '<p style="color:#a49d93;font-size:13px"><span data-i18n="validUntil">' + S.validUntil + '</span> <b>' + escMail(fmtDate(disp.validUntil)) + '</b></p>' : '')
+    + '<p style="color:#a49d93;font-size:13px" data-i18n="validNote">' + S.validNote + '</p>'
     + (r.quoteNote ? '<p style="color:#c9c4bc"><b data-i18n="teamNote">' + S.teamNote + '</b> ' + escMail(r.quoteNote) + '</p>' : '')
     + '<p style="color:#a49d93;font-size:13px">' + (estimateHasMaterials(disp) ? '<span data-i18n="materialsNote">' + S.materialsNote + '</span>' : '<span data-i18n="laborNote">' + S.laborNote + '</span>') + '</p>'
     + photosBlock
@@ -5621,7 +5701,7 @@ function cartPageHtml(c, user, langOverride, notice) {
   const initLang = (langOverride === 'es' || langOverride === 'en') ? langOverride : (c.lang === 'es' ? 'es' : 'en');
   const CI = {
     en: {
-      titleCart: 'Your cart', cancelledH: 'This cart was cancelled', cancelledBody: 'The Team cancelled this cart. If that is a mistake, text or call (707) 862-3773 and we will send you a fresh link.',
+      titleCart: 'Your cart', validNote: 'Estimate valid for 14 days.', archivedH: 'Archived estimate', archivedBody: 'This estimate was archived after 14 days without a deposit. The link still works — opening it as the customer revives it for a fresh 14 days.', cancelledH: 'This cart was cancelled', cancelledBody: 'The Team cancelled this cart. If that is a mistake, text or call (707) 862-3773 and we will send you a fresh link.',
       orderCancelledH: 'This order was cancelled', orderCancelledBody: 'This order was cancelled and its payment was refunded — nothing is owed, and this link can no longer take a payment. If that is a mistake, text or call (707) 862-3773.',
       paidH: '✅ Paid in full — thank you!', paidBodyA: 'is paid', paidOrder: '— your order number is', paidBodyB: 'The Team confirms your day and time shortly; you can also follow your order in the app.',
       totalPaid: 'Total paid:', thService: 'Service', thQty: 'Qty', thEach: 'Each', thLine: 'Line', questions: 'Questions? Text or call (707) 862-3773.',
@@ -5675,7 +5755,7 @@ function cartPageHtml(c, user, langOverride, notice) {
       doneBody: 'The Team confirms your day and time shortly. Questions? Text or call (707) 862-3773.'
     },
     es: {
-      titleCart: 'Tu carrito', cancelledH: 'Este carrito fue cancelado', cancelledBody: 'El Equipo canceló este carrito. Si es un error, manda un texto o llama al (707) 862-3773 y te enviamos un enlace nuevo.',
+      titleCart: 'Tu carrito', validNote: 'Estimado válido por 14 días.', archivedH: 'Estimado archivado', archivedBody: 'Este estimado se archivó después de 14 días sin depósito. El enlace sigue funcionando — al abrirlo como cliente se revive por 14 días más.', cancelledH: 'Este carrito fue cancelado', cancelledBody: 'El Equipo canceló este carrito. Si es un error, manda un texto o llama al (707) 862-3773 y te enviamos un enlace nuevo.',
       orderCancelledH: 'Esta orden fue cancelada', orderCancelledBody: 'Esta orden fue cancelada y su pago fue reembolsado — no se debe nada, y este enlace ya no puede aceptar pagos. Si es un error, manda un texto o llama al (707) 862-3773.',
       paidH: '✅ Pagado completo — ¡gracias!', paidBodyA: 'está pagado', paidOrder: '— tu número de orden es', paidBodyB: 'El Equipo confirma tu día y hora muy pronto; también puedes seguir tu orden en la app.',
       totalPaid: 'Total pagado:', thService: 'Servicio', thQty: 'Cant.', thEach: 'Precio', thLine: 'Importe', questions: '¿Preguntas? Manda un texto o llama al (707) 862-3773.',
@@ -5932,8 +6012,12 @@ function cartPageHtml(c, user, langOverride, notice) {
       : notice === 'cancelled'
         ? '<div style="background:#221a05;border:1px solid #6b5518;border-radius:20px;padding:12px 14px;margin-bottom:14px;font-size:14.5px" data-i18n="cancelledNote">' + S.cancelledNote + '</div>'
         : '';
+  const archivedHtml129 = c.status === 'archived'
+    ? '<div style="background:#221a05;border:1px solid #6b5518;border-radius:20px;padding:12px 14px;margin-bottom:14px;font-size:14.5px"><b data-i18n="archivedH">' + S.archivedH + '</b><br><span data-i18n="archivedBody">' + S.archivedBody + '</span></div>'
+    : '';
   return head
     + noticeHtml
+    + archivedHtml129
     + '<h2 style="margin-top:0;font-size:22px;font-weight:800" data-i18n="titleCart">' + S.titleCart + '</h2>'
     + '<p style="color:#a49d93" data-i18n="intro">' + S.intro + '</p>'
     + '<table style="width:100%;border-collapse:collapse;font-size:15px">' + tblHead + rows + '</table>'
@@ -5945,6 +6029,7 @@ function cartPageHtml(c, user, langOverride, notice) {
     + (fullPay115 ? '' : '<div style="display:flex;justify-content:space-between;font-size:15px;color:#a49d93"><span data-i18n="balanceDueLabel">' + S.balanceDueLabel + '</span><span id="ctBalance" data-l="' + usd(splitL100.balanceCents / 100) + '" data-m="' + usd(splitM100.balanceCents / 100) + '">' + usd(splitStart100.balanceCents / 100) + '</span></div>')
     + '</div>'
     + '<p style="color:#a49d93;font-size:13px">' + (cartHasMaterials ? '<span data-i18n="materialsNote">' + S.materialsNote + '</span>' : '<span data-i18n="laborNote">' + S.laborNote + '</span>') + '</p>'
+    + '<p style="color:#a49d93;font-size:13px" data-i18n="validNote">' + S.validNote + '</p>'
     + '<div id="cartForm">'
     + '<h3 style="margin-bottom:2px;font-size:18px;font-weight:800" data-i18n="yourInfo">' + S.yourInfo + '</h3>'
     + '<label style="' + lbl + '"><span data-i18n="fullName">' + S.fullName + '</span><input id="cName" autocomplete="name" value="' + escMail(user ? user.name : (c.customerName || '')) + '" style="' + inp + '"></label>'
@@ -7367,10 +7452,13 @@ async function handleRequest(req, res) {
   // v108: the cart-rescue panel data — every open cart whose deposit has
   // not landed, biggest deposit first, plus the totals header (open-cart
   // count + total deposits pending), all computed from the live records.
+  // v129: archived carts (>14d unpaid) ride in their OWN section/count —
+  // never in count, carts or totalDepositDue.
   if (p === '/api/admin/cart-rescue' && req.method === 'GET') {
     if (!requireRole(user, ['admin'], res)) return;
     const rows = cartRescueRows();
-    return send(res, 200, { ok: true, count: rows.length, totalDepositDue: Math.round(rows.reduce((s, r) => s + r.depositDue, 0) * 100) / 100, carts: rows });
+    const archived = archivedCartRows();
+    return send(res, 200, { ok: true, count: rows.length, totalDepositDue: Math.round(rows.reduce((s, r) => s + r.depositDue, 0) * 100) / 100, carts: rows, archivedCount: archived.length, archivedTotalDepositDue: Math.round(archived.reduce((s, r) => s + r.depositDue, 0) * 100) / 100, archivedCarts: archived });
   }
   // v118: CRM — the permanent customer layer. List: every customer by
   // name + zone with stage counts and zone counts computed live. Ficha:
@@ -9787,8 +9875,10 @@ async function handleRequest(req, res) {
       text = tplPayOffer(amt, svc, tplLang(b, null));
     }
     else if (kind === 'deposit_nudge') {
+      archiveStaleCarts(); // v129
       const c = cartsOf().find(x => x.id === b.ref);
       if (!c) return send(res, 404, { error: 'cart not found' });
+      if (c.status === 'archived') return send(res, 400, { error: 'this cart is archived — unarchive it before nudging' });
       text = cartReminderText(c);
     }
     else if (kind === 'review_ask') {
@@ -9811,8 +9901,10 @@ async function handleRequest(req, res) {
     const kind = String(b.kind || ''), ref = String(b.ref || '');
     let phone = '', text = '';
     if (kind === 'cart') {
+      archiveStaleCarts(); // v129: an archived cart gets no relay reminder
       const c = cartsOf().find(x => x.id === ref);
       if (!c) return send(res, 404, { error: 'cart not found' });
+      if (c.status === 'archived') return send(res, 400, { error: 'this cart is archived — unarchive it before relaying' });
       phone = c.customerPhone || (c.customer || {}).phone || '';
       text = cartReminderText(c);
     } else if (kind === 'order') {
@@ -11548,7 +11640,21 @@ async function handleRequest(req, res) {
   }
   if (p === '/api/admin/carts' && req.method === 'GET') {
     if (!requireRole(user, ['admin'], res)) return;
+    archiveStaleCarts(); // v129: statuses are current before the list (and its dormant totals) render
     return send(res, 200, { carts: cartsOf().slice().reverse().map(publicCart) });
+  }
+  // v129: manual unarchive — Gabriel revives an archived cart by hand
+  // (the customer opening/paying the link revives it too). Fresh
+  // 14-day window via revivedAt; sends nothing.
+  const cartUnarchiveMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/unarchive$/);
+  if (cartUnarchiveMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const c = cartsOf().find(x => x.id === cartUnarchiveMatch[1]);
+    if (!c) return send(res, 404, { error: 'cart not found' });
+    if (c.status !== 'archived') return send(res, 400, { error: 'only archived carts can be unarchived (status: ' + c.status + ')' });
+    reviveArchivedCart(c, user, 'admin unarchive');
+    save();
+    return send(res, 200, { ok: true, cart: publicCart(c) });
   }
   const cartAdminMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/cancel$/);
   if (cartAdminMatch && req.method === 'POST') {
@@ -11556,7 +11662,7 @@ async function handleRequest(req, res) {
     const c = cartsOf().find(x => x.id === cartAdminMatch[1]);
     if (!c) return send(res, 404, { error: 'cart not found' });
     if (c.status === 'paid') return send(res, 400, { error: 'this cart is already paid — cancel/refund its order ' + (c.requestId || '') + ' instead' });
-    c.status = 'cancelled';
+    c.status = 'cancelled'; c.archivedAt = null;
     audit(user, 'cart.cancel', c.id, '');
     save();
     return send(res, 200, { cart: publicCart(c) });
@@ -11632,6 +11738,7 @@ async function handleRequest(req, res) {
     // ids BEFORE the new totals land, so a customer mid-checkout can
     // never complete a payment for the stale amount.
     await expireCartSessions(c);
+    reviveArchivedCart(c, user, 'admin edit'); // v129: editing an archived cart revives it (fresh 14-day window)
     c.items = items; c.listTotal = totals.listTotal; c.memberTotal = totals.memberTotal;
     c.memberApplied = false;
     // Builder metadata rides along when present (same fields as create).
@@ -11753,6 +11860,7 @@ async function handleRequest(req, res) {
     const c = cartsOf().find(x => x.id === cartCheckMatch[1]);
     if (workerSessionBlocked(user)) return send(res, 403, { code: 'WORKER_BLOCKED', error: 'technician sessions cannot use customer checkout' }); // v79 P0-2
     if (!c) return send(res, 404, { error: 'cart not found' });
+    if (reviveArchivedCart(c, user, 'customer on cart page')) save(); // v129
     const b = await readBody(req);
     return send(res, 200, { member: !!cartMemberUserFor(user, cleanText(b.email, 160)) });
   }
@@ -11947,6 +12055,7 @@ async function handleRequest(req, res) {
       return send(res, 400, { error: 'this cart is already paid' });
     }
     if (c.status === 'cancelled') return send(res, 400, { error: 'this cart was cancelled — contact the Team' });
+    if (reviveArchivedCart(c, user, 'customer checkout')) save(); // v129: paying an archived link revives it — checkout proceeds normally
     const cust = { name: cleanText(b.name, 80), phone: cleanText(b.phone, 40), email: cleanText(b.email, 160).toLowerCase(), address: cleanText(b.address, 300), city: cleanText(b.city, 80), when: cleanText(b.when, 200) };
     if (!cust.name) return send(res, 400, { error: 'your name is required' });
     if (!/.+@.+\..+/.test(cust.email)) return send(res, 400, { error: 'a valid email is required' });
@@ -12077,6 +12186,7 @@ async function handleRequest(req, res) {
       return send(res, 400, { error: 'this cart is already paid' });
     }
     if (c.status === 'cancelled') return send(res, 400, { error: 'this cart was cancelled — contact the Team' });
+    if (reviveArchivedCart(c, user, 'customer embedded checkout')) save(); // v129
     if (b && b.join === true) return send(res, 400, { error: 'membership signup uses the hosted checkout', useHosted: true });
     const cust = { name: cleanText(b.name, 80), phone: cleanText(b.phone, 40), email: cleanText(b.email, 160).toLowerCase(), address: cleanText(b.address, 300), city: cleanText(b.city, 80), when: cleanText(b.when, 200) };
     if (!cust.name) return send(res, 400, { error: 'your name is required' });
@@ -12359,6 +12469,14 @@ async function handleRequest(req, res) {
     const c = cartsOf().find(x => x.id === cartPageMatch[1]);
     if (c) noteLegacyLinkUse('cart', c.id, req); // v101 (M17)
     if (!c) return send(res, 404, '<!doctype html><body style="font-family:system-ui;padding:32px;background:#0a0a0c;color:#e8e8ea"><h2>Cart not found</h2><p>Check the link from the Team, or text/call (707) 862-3773.</p></body>');
+    // v129: the customer opening an archived link revives it (fresh
+    // 14-day window) and the page renders as a normal open cart. An
+    // admin preview does NOT revive — Gabriel inspecting the archived
+    // section must not resurrect it — except on a payment return
+    // (?paid=1 / ?joined=1), where revival lets verification settle.
+    if (c.status === 'archived' && (!(user && user.role === 'admin') || url.searchParams.get('paid') === '1' || url.searchParams.get('joined') === '1')) {
+      if (reviveArchivedCart(c, user, 'customer opened link')) save();
+    }
     // v54 return verification: Stripe sends the customer back with
     // ?joined=1 / ?paid=1 AND the session_id — the flags alone change
     // NOTHING. The server retrieves the session from Stripe and acts
