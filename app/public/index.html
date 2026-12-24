@@ -1191,6 +1191,8 @@
       <label>Team note (optional)<input id="cartNote" placeholder="Anything about this quote — the customer sees it in the order"></label>
       <label>Cart page language<select id="cartLang"><option value="en">English</option><option value="es">Español</option></select></label>
       <label style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input type="checkbox" id="cartPayFull" style="width:auto;margin-top:3px"> <span><b>Charge in full upfront (no deposit) / Cobrar todo por adelantado (sin depósito)</b><br><span class="mut">For materials carts (Gabriel's rule): the customer pays the FULL total today — no deposit split, no balance at completion. Leave it off for regular job carts (deposit books, balance at completion).</span></span></label>
+      <label>Due to book $ <span class="mut">(optional — your custom down payment; empty = the law: $50 flat up to $300, 40% above)</span><input type="number" min="0" step="0.01" id="cartDueToBook" placeholder="Auto"></label>
+      <div style="margin-top:10px;border-top:1px dashed #33333b;padding-top:10px"><b>📝 Borrador desde descripción</b> <span class="mut">— paste a client message or a vendor order; the system drafts the cart (client, address, scope). Prices come ONLY from menu matches or $ amounts stated in the text — anything unclear is flagged for you. Nothing is created until you tap create.</span><textarea id="cartDescText" rows="4" style="width:100%" placeholder="Paste the client message / vendor order here..."></textarea><div style="margin-top:6px"><button type="button" class="ghost" onclick="parseDescriptionDraft()">Draft from description</button></div><div id="cartDescPreview" style="margin-top:8px"></div></div>
       <button class="black" id="cartMainBtn" onclick="submitCart()">Generate cart link</button>
       <div id="cartLinkOut" style="margin-top:8px"></div>
     </div>
@@ -1255,6 +1257,11 @@
       <div id="invRows"></div>
       <button type="button" class="ghost" onclick="addInvoiceItem()">+ Add line</button>
       <div class="est-grid" style="margin-top:10px"><label>Discount $<input type="number" min="0" step="0.01" id="iDiscount" value="0" oninput="updateInvoiceSummary()"></label><label>Notes for the invoice<input id="iNotes" placeholder="Thank-you note, payment terms..."></label></div>
+      <div class="est-grid" style="margin-top:10px"><label>Payment mode
+        <select id="iPayMode"><option value="document">📄 SOLO DOCUMENTO — no payment on the invoice</option><option value="paypal">🅿️ COBRO PAYPAL — only its PayPal link pays</option><option value="stripe">💳 Stripe — system checkout</option></select></label>
+      <label>PayPal payment link (Modo PayPal)<input id="iPaypalLink" placeholder="https://www.paypal.com/invoice/p/#…"></label></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input type="checkbox" id="iVendor" style="width:auto;margin-top:3px"> <span><b>Vendor / B2B</b> <span class="mut">— team-ordered invoice: NEVER shows the HomeCare/member promo; born in SOLO DOCUMENTO mode unless you pick another mode above.</span></span></label>
+      <div id="paypalHealth" class="mut" style="margin-bottom:8px"></div>
       <div class="est-summary" id="invSummary">Add the lines to see the total.</div>
       <button onclick="createInvoice()">Create draft invoice</button>
       <div id="iMsg" class="mut"></div>

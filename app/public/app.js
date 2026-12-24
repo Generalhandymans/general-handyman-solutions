@@ -849,7 +849,7 @@ en: {
   estWord: 'Estimate ', estCustomer: 'Customer:', estCustomerFallback: 'Customer', estThConcept: 'Concept', estThQty: 'Qty', estThPrice: 'Price', estThTotal: 'Total',
   estSubtotal: 'Subtotal', estTotalWord: 'TOTAL', estDueBook: 'Due to book:', estBalanceWord: 'Balance at completion:',
   estMatIncl: 'Materials included in this estimate.', estLaborOnly: 'Labor only — customer buys materials/parts unless the Team says otherwise in writing.',
-  estValidUntil: ' Valid until ', estValid7: ' Estimate valid for 7 days.', estTeamNote: 'Team note:', estApprove: 'Approve estimate',
+  estValidUntil: ' Valid until ', estValid7: ' Estimate valid for 30 days.', estTeamNote: 'Team note:', estApprove: 'Approve estimate',
   reqQuotePre: 'Your quote: ', reqLaborNote: ' labor (you buy materials) ', reqApprove: 'Approve quote', reqDecline: 'Decline', reqWaiting: 'Waiting for the Team to send your quote.',
   reqSecureTpl: 'Secure my appointment — authorize {amt} hold (not a charge yet)',
   payPaidFull: 'Paid in full: ', payPartialRefPre: 'Paid ', payPartialRefSuf: ' — partially refunded', payRefunded: 'Payment refunded', refundIssued: 'Refund issued: ', refundKeptFee: ' booking fee kept (already dispatched)',
@@ -983,7 +983,7 @@ es: {
   estWord: 'Estimado ', estCustomer: 'Cliente:', estCustomerFallback: 'Cliente', estThConcept: 'Concepto', estThQty: 'Cant.', estThPrice: 'Precio', estThTotal: 'Total',
   estSubtotal: 'Subtotal', estTotalWord: 'TOTAL', estDueBook: 'Para apartar:', estBalanceWord: 'Saldo al terminar:',
   estMatIncl: 'Materiales incluidos en este estimado.', estLaborOnly: 'Solo mano de obra — el cliente compra los materiales/partes salvo que el Team diga lo contrario por escrito.',
-  estValidUntil: ' Válido hasta ', estValid7: ' Estimado válido por 7 días.', estTeamNote: 'Nota del Team:', estApprove: 'Aprobar estimado',
+  estValidUntil: ' Válido hasta ', estValid7: ' Estimado válido por 30 días.', estTeamNote: 'Nota del Team:', estApprove: 'Aprobar estimado',
   reqQuotePre: 'Tu cotización: ', reqLaborNote: ' de mano de obra (tú compras los materiales) ', reqApprove: 'Aprobar cotización', reqDecline: 'Rechazar', reqWaiting: 'Esperando que el Team te mande tu cotización.',
   reqSecureTpl: 'Aparta mi cita — autoriza una retención de {amt} (sin cobro todavía)',
   payPaidFull: 'Pagado por completo: ', payPartialRefPre: 'Pagado ', payPartialRefSuf: ' — reembolso parcial', payRefunded: 'Pago reembolsado', refundIssued: 'Reembolso emitido: ', refundKeptFee: ' de cargo de apartado retenido (ya despachado)',
@@ -2183,7 +2183,7 @@ function estimateHtml(r, isCustomer){
   if(e.asapAmount) adj+='<tr><td colspan="3">'+X('estAsapRow')+'</td><td class="num">'+moneyFmt(e.asapAmount)+'</td></tr>';
   if(e.discountAmount) adj+='<tr><td colspan="3">'+X('estDiscountRow')+escHtml(e.discountPct)+'%)</td><td class="num">−'+moneyFmt(e.discountAmount)+'</td></tr>';
   if(e.credit) adj+='<tr><td colspan="3">'+X('estCreditRow')+'</td><td class="num">−'+moneyFmt(e.credit)+'</td></tr>';
-  return '<div class="estimate"><div class="estimate-head"><b>General Handyman <span>Solutions</span></b><div class="estimate-meta">'+X('estWord')+escHtml(r.id)+' • '+escHtml(r.service||'')+' • '+escHtml(r.city||'')+'<br>(707) 862-3773 • generalhandymans.app</div></div><div class="estimate-body"><b>'+X('estCustomer')+'</b> '+escHtml(r.customerName||X('estCustomerFallback'))+'<br><span class="mut">'+escHtml(r.description||'')+' • '+escHtml(r.when||'')+'</span><table><tr><th>'+X('estThConcept')+'</th><th class="num">'+X('estThQty')+'</th><th class="num">'+X('estThPrice')+'</th><th class="num">'+X('estThTotal')+'</th></tr>'+rows+'<tr><td colspan="3"><b>'+X('estSubtotal')+'</b></td><td class="num"><b>'+moneyFmt(e.subtotal)+'</b></td></tr>'+adj+'<tr class="estimate-total"><td colspan="3">'+X('estTotalWord')+'</td><td class="num">'+moneyFmt(e.total)+'</td></tr></table><div class="est-summary"><b>'+X('estDueBook')+'</b> '+moneyFmt(e.bookingDue)+' &nbsp; • &nbsp; <b>'+X('estBalanceWord')+'</b> '+moneyFmt(e.balanceDue)+'<br><span class="mut">'+((e.materialSubtotal||0)>0?X('estMatIncl'):X('estLaborOnly'))+(e.validUntil?X('estValidUntil')+escHtml(e.validUntil)+'.':X('estValid7'))+'</span>'+(r.quoteNote?'<br><b>'+X('estTeamNote')+'</b> '+escHtml(r.quoteNote):'')+'</div>'+(isCustomer && r.status==='Quoted'?'<div class="est-actions"><button class="black" onclick="actReq(\''+r.id+'\',\'approve\')">'+X('estApprove')+'</button><button class="ghost" onclick="actReq(\''+r.id+'\',\'decline\')">'+X('reqDecline')+'</button></div>':'')+'</div></div>';
+  return '<div class="estimate"><div class="estimate-head"><b>General Handyman <span>Solutions</span></b><div class="estimate-meta">'+X('estWord')+escHtml(r.id)+' • '+escHtml(r.service||'')+' • '+escHtml(r.city||'')+'<br>(707) 862-3773 • generalhandymans.app</div></div><div class="estimate-body"><b>'+X('estCustomer')+'</b> '+escHtml(r.customerName||X('estCustomerFallback'))+'<br><span class="mut">'+escHtml(r.description||'')+' • '+escHtml(r.when||'')+'</span><table><tr><th>'+X('estThConcept')+'</th><th class="num">'+X('estThQty')+'</th><th class="num">'+X('estThPrice')+'</th><th class="num">'+X('estThTotal')+'</th></tr>'+rows+'<tr><td colspan="3"><b>'+X('estSubtotal')+'</b></td><td class="num"><b>'+moneyFmt(e.subtotal)+'</b></td></tr>'+adj+'<tr class="estimate-total"><td colspan="3">'+X('estTotalWord')+'</td><td class="num">'+moneyFmt(e.total)+'</td></tr></table><div class="est-summary"><b>'+X('estDueBook')+'</b> <span class=\"st\" style=\"font-size:17px\">'+moneyFmt(e.bookingDue)+'</span> &nbsp; • &nbsp; <b>'+X('estBalanceWord')+'</b> '+moneyFmt(e.balanceDue)+'<br><span class="mut">'+((e.materialSubtotal||0)>0?X('estMatIncl'):X('estLaborOnly'))+(e.validUntil?X('estValidUntil')+escHtml(e.validUntil)+'.':X('estValid7'))+'</span>'+(r.quoteNote?'<br><b>'+X('estTeamNote')+'</b> '+escHtml(r.quoteNote):'')+'</div>'+(isCustomer && r.status==='Quoted'?'<div class="est-actions"><button class="black" onclick="actReq(\''+r.id+'\',\'approve\')">'+X('estApprove')+'</button><button class="ghost" onclick="actReq(\''+r.id+'\',\'decline\')">'+X('reqDecline')+'</button></div>':'')+'</div></div>';
 }
 function estimateStatusBadgeHtml(r){
   if(!r.estimate) return '';
@@ -2207,7 +2207,7 @@ function estimateBuilderHtml(r){
   const booking=e && e.bookingDue!=null ? e.bookingDue : '';
   const opts=(e && Array.isArray(e.options) && e.options.length>=2) ? e.options : null;
   const itemsB=opts ? opts[1].items : [{description:'', qty:1, unitPrice:'', type:'labor'}];
-  const validDefault=new Date(Date.now()+7*24*3600*1000).toISOString().slice(0,10);
+  const validDefault=new Date(Date.now()+30*24*3600*1000).toISOString().slice(0,10);
   return '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><h3 style="margin-top:0">Professional estimate builder</h3><p class="mut" style="margin-top:0">Customer email: <b>'+escHtml(r.customerEmail||'not on file')+'</b> • Customer total never goes to workers.</p>'
   + '<div style="margin:8px 0"><input id="estMenuSearch-'+r.id+'" placeholder="🔎 Add from your menu — search a service (goes in as a labor line)…" oninput="renderEstMenuPicker(\''+r.id+'\')"><div id="estMenuPicker-'+r.id+'"></div></div>'
   + '<label style="display:block;margin:6px 0"><input type="checkbox" id="estOpt2-'+r.id+'" '+(opts?'checked':'')+' onchange="estOpt2Toggle(\''+r.id+'\')"> <b>Two options</b> <span class="mut">(e.g. Básico = labor only / Completo = with materials — the customer picks on the estimate page)</span></label>'
@@ -2293,7 +2293,7 @@ function readEstimate(idv){
   }
   return out;
 }
-function updateEstimateSummary(idv){ const el=document.getElementById('estSummary-'+idv); if(!el) return; const e=readEstimate(idv); let h='<b>Subtotal:</b> '+moneyFmt(e.subtotal)+(e.materialSubtotal?' <span class="mut">(labor '+moneyFmt(e.laborSubtotal)+' + materials '+moneyFmt(e.materialSubtotal)+')</span>':'')+(e.asapAmount?' • <b>ASAP:</b> '+moneyFmt(e.asapAmount):'')+(e.discountAmount?' • <b>Discount (labor):</b> −'+moneyFmt(e.discountAmount):'')+(e.credit?' • <b>Credit:</b> −'+moneyFmt(e.credit):'')+'<br><b>Total for customer:</b> <span class="st">'+moneyFmt(e.total)+'</span> • Due to book: '+moneyFmt(e.bookingDue)+' • Balance: '+moneyFmt(e.balanceDue); if(e.options && e.optionTotals) h+='<br><span class="mut">Option 1: '+moneyFmt(e.optionTotals[0].total)+' • Option 2: '+moneyFmt(e.optionTotals[1].total)+' — the customer picks one on the estimate page.</span>'; el.innerHTML=h; }
+function updateEstimateSummary(idv){ const el=document.getElementById('estSummary-'+idv); if(!el) return; const e=readEstimate(idv); let h='<b>Subtotal:</b> '+moneyFmt(e.subtotal)+(e.materialSubtotal?' <span class="mut">(labor '+moneyFmt(e.laborSubtotal)+' + materials '+moneyFmt(e.materialSubtotal)+')</span>':'')+(e.asapAmount?' • <b>ASAP:</b> '+moneyFmt(e.asapAmount):'')+(e.discountAmount?' • <b>Discount (labor):</b> −'+moneyFmt(e.discountAmount):'')+(e.credit?' • <b>Credit:</b> −'+moneyFmt(e.credit):'')+'<br><b>Due to book — charged FIRST when the client approves:</b> <span class="st" style="font-size:17px">'+moneyFmt(e.bookingDue)+'</span><br><b>Total for customer:</b> '+moneyFmt(e.total)+' • Balance at completion: '+moneyFmt(e.balanceDue)+'<br><span class="mut">This is exactly what the client sees first on the estimate page: the Due to book, then the total and the balance.</span>'; if(e.options && e.optionTotals) h+='<br><span class="mut">Option 1: '+moneyFmt(e.optionTotals[0].total)+' • Option 2: '+moneyFmt(e.optionTotals[1].total)+' — the customer picks one on the estimate page.</span>'; el.innerHTML=h; }
 async function previewEstimate(idv){
   const est=readEstimate(idv); const note=(document.getElementById('qn-'+idv)||{}).value||'';
   const rc=(window._adminReqCache||{})[idv]||{};
@@ -2362,14 +2362,30 @@ async function createInvoice(){
   if(!name){ msg.textContent='Customer name is required.'; return; }
   if(!f.items.length || f.total<=0){ msg.textContent='Add at least one priced line first.'; return; }
   if(!await appConfirm('Create draft invoice?\n\nCustomer: '+name+'\nTotal: '+moneyFmt(f.total)+'\n\nYou can review it and send it by email next.')) return;
-  try{ await api('/api/admin/invoices',{method:'POST', body:JSON.stringify({customerName:name, customerEmail:email, customerPhone:document.getElementById('iPhone').value.trim(), jobId:document.getElementById('iJob').value.trim(), dueDate:document.getElementById('iDue').value, notes:document.getElementById('iNotes').value.trim(), items:f.items, discount:f.discount})});
+  try{ await api('/api/admin/invoices',{method:'POST', body:JSON.stringify({customerName:name, customerEmail:email, customerPhone:document.getElementById('iPhone').value.trim(), jobId:document.getElementById('iJob').value.trim(), dueDate:document.getElementById('iDue').value, notes:document.getElementById('iNotes').value.trim(), items:f.items, discount:f.discount, payMode:(document.getElementById('iPayMode')||{}).value||'document', paypalLink:(document.getElementById('iPaypalLink')||{}).value.trim(), vendor:!!(document.getElementById('iVendor')||{}).checked})});
     msg.textContent='Draft invoice created.'; document.getElementById('invRows').innerHTML=''; addInvoiceItem(); document.getElementById('iDiscount').value='0'; document.getElementById('iNotes').value=''; updateInvoiceSummary(); loadInvoices();
   }catch(e){ msg.textContent=e.message; }
 }
 function invStatusBadge(s){ const c={draft:'#6b6762',sent:'#b26a00',paid:'#1a7f37',overdue:'#e42535',cancelled:'#6b6762'}[s]||'#6b6762'; const lbl=(typeof me !== 'undefined' && me && me.role === 'customer') ? (CUST_UI[menuLang()]['invSt_' + s] || s) : s; return '<span class="pill" style="border-color:'+c+';color:'+c+'">'+escHtml(lbl)+'</span>'; }
+// v131: the mode badge — one glance tells Gabriel HOW this invoice pays
+// (or that it never pays on the page). View-only documents say so too.
+function invModeBadge(inv){
+  if(inv.docKind==='view') return ' <span class="pill" style="border-color:#6b6762;color:#6b6762">👁 SOLO VIEW</span>';
+  if(inv.payMode==='paypal') return ' <span class="pill" style="border-color:#0070ba;color:#0070ba">🅿️ COBRO PAYPAL</span>';
+  if(inv.payMode==='document') return ' <span class="pill" style="border-color:#b26a00;color:#b26a00">📄 SOLO DOCUMENTO</span>';
+  return ' <span class="pill" style="border-color:#635bff;color:#635bff">💳 STRIPE</span>';
+}
+async function checkPaypalHealth(){
+  const el=document.getElementById('paypalHealth'); if(!el) return;
+  try{ const h=await api('/api/admin/paypal/status');
+    el.innerHTML = h.configured
+      ? '<span class="pill" style="border-color:#0070ba;color:#0070ba">🅿️ PayPal API: connected ('+escHtml(h.env||'live')+')'+(h.webhookConfigured?' · webhook on':' · webhook off')+'</span>'
+      : '<span class="mut">🅿️ PayPal API: not connected yet — manual PayPal links still work. (Server needs PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET.)</span>';
+  }catch(e){ el.innerHTML=''; }
+}
 let adminInvoicesCache=[];
 async function loadInvoices(){
-  checkStripeHealth();
+  checkStripeHealth(); checkPaypalHealth();
   const d=await api('/api/admin/invoices').catch(()=>({invoices:[]}));
   adminInvoicesCache=d.invoices||[];
   const el=document.getElementById('adminInvoices'); if(!el) return;
@@ -2381,17 +2397,25 @@ async function loadInvoices(){
     if(editable){ btns.push('<button class="ghost" onclick="editInvoice(\''+inv.id+'\')">Edit</button>'); btns.push('<button onclick="invoiceAct(\''+inv.id+'\',\'mark-paid\')">Mark paid</button>'); btns.push('<button class="ghost" onclick="invoiceAct(\''+inv.id+'\',\'cancel\')">Cancel</button>'); }
     if(inv.status!=='paid') btns.push('<button class="ghost" onclick="delInvoice(\''+inv.id+'\',\''+inv.status+'\')">Delete</button>');
     if(inv.status==='sent'||inv.status==='overdue') btns.push('<button class="black" onclick="invoiceAct(\''+inv.id+'\',\'remind\')">Remind</button>');
-    btns.push('<button class="ghost" onclick="copyInvoiceLink(\''+inv.id+'\')">Copy payment link</button>');
+    btns.push('<button class="ghost" onclick="copyInvoiceLink(\''+inv.id+'\')">'+((inv.docKind==='view'||inv.payMode==='document')?'Copy document link':'Copy payment link')+'</button>');
+    btns.push('<button class="ghost" onclick="printInvoice(\''+inv.id+'\')">PDF / Print</button>');
+    if(inv.payMode==='paypal' && inv.docKind!=='view' && inv.status!=='paid' && inv.status!=='cancelled'){
+      if(inv.paypalInvoiceId) btns.push('<button class="ghost" onclick="invoicePaypalAct(\''+inv.id+'\',\'paypal-sync\')">Sync PayPal</button>');
+      else btns.push('<button class="black" onclick="invoicePaypalAct(\''+inv.id+'\',\'paypal-create\')">Create in PayPal</button>');
+    }
     const remindLine=(inv.reminderCount?'<div class="mut">⏰ Reminded '+inv.reminderCount+'x'+(inv.remindedAt?' • last '+new Date(inv.remindedAt).toLocaleString():'')+'</div>':'');
     const schedLine=inv.scheduleRequestedAt
       ? '<div style="margin-top:8px;border-top:1px dashed #33333b;padding-top:8px"><b>📅 Scheduling request:</b> '+escHtml(inv.preferredDate||'—')+' • '+escHtml(inv.preferredTime||'—')+(inv.scheduleNotes?'<br><span class="mut">'+escHtml(inv.scheduleNotes)+'</span>':'')+(inv.confirmedDate?'<br><span style="color:#2fbf71"><b>✅ Confirmed: '+escHtml(inv.confirmedDate)+(inv.confirmedTime?' • '+escHtml(inv.confirmedTime):'')+'</b></span>':'<div class="row" style="margin-top:6px"><input type="date" id="cfd-'+inv.id+'" value="'+escHtml(inv.confirmedDate||'')+'" style="width:150px"><select id="cft-'+inv.id+'" style="width:150px"><option value="">Time…</option><option value="morning"'+(inv.confirmedTime==='morning'?' selected':'')+'>Morning</option><option value="afternoon"'+(inv.confirmedTime==='afternoon'?' selected':'')+'>Afternoon</option><option value="evening"'+(inv.confirmedTime==='evening'?' selected':'')+'>Evening</option></select><button class="black" onclick="confirmSchedule(\''+inv.id+'\')">Confirm schedule</button></div>')
       : '';
-    return '<div class="card"><b>'+inv.id+'</b> '+invStatusBadge(inv.status)+'<br><span class="mut">'+escHtml(inv.customerName)+(inv.customerEmail?' • '+escHtml(inv.customerEmail):'')+(inv.jobId?' • Job '+escHtml(inv.jobId):'')+(inv.dueDate?' • Due '+escHtml(inv.dueDate):'')+'</span>'+remindLine+'<div style="margin:8px 0">'+items+'</div>'+(inv.discount?'<div class="mut">Discount: −'+moneyFmt(inv.discount)+'</div>':'')+'<div><b>Total: <span class="st">'+moneyFmt(inv.total)+'</span></b>'+(inv.paidMethod?' <span class="mut">• paid via '+escHtml(inv.paidMethod)+'</span>':'')+'</div>'+(inv.notes?'<div class="mut">Note: '+escHtml(inv.notes)+'</div>':'')+schedLine+'<div class="row" style="margin-top:10px">'+btns.join('')+'</div><div id="invEdit-'+inv.id+'"></div></div>';
+    const ppLine=(inv.payMode==='paypal'||inv.paypalInvoiceId)
+      ? '<div class="mut" style="margin-top:4px">🅿️ PayPal: '+(inv.paypalNumber?'<b>#'+escHtml(inv.paypalNumber)+'</b> · ':'')+(inv.paypalInvoiceId?escHtml(inv.paypalInvoiceId)+' · ':'')+(inv.paypalStatus?'status <b>'+escHtml(inv.paypalStatus)+'</b> · ':'')+(inv.paypalRecipientEmail?'to '+escHtml(inv.paypalRecipientEmail)+' · ':'')+(inv.paypalAmount!=null?'amount '+moneyFmt(inv.paypalAmount)+' · ':'')+(inv.paypalLink?'<a href="'+escHtml(inv.paypalLink)+'" target="_blank" rel="noopener">payment link</a>':'<span>no link yet</span>')+(inv.paypalSyncedAt?' <span>· synced '+new Date(inv.paypalSyncedAt).toLocaleString()+'</span>':'')+'</div>'
+      : (inv.paypalLink?'<div class="mut" style="margin-top:4px">🅿️ PayPal link: <a href="'+escHtml(inv.paypalLink)+'" target="_blank" rel="noopener">'+escHtml(inv.paypalLink)+'</a></div>':'');
+    return '<div class="card"><b>'+inv.id+'</b> '+invStatusBadge(inv.status)+invModeBadge(inv)+(inv.vendor?' <span class="pill">VENDOR/B2B</span>':'')+(inv.cartId?'<br><span class="mut">From cart '+escHtml(inv.cartId)+'</span>':'')+'<br><span class="mut">'+escHtml(inv.customerName)+(inv.customerEmail?' • '+escHtml(inv.customerEmail):'')+(inv.jobId?' • Job '+escHtml(inv.jobId):'')+(inv.dueDate?' • Due '+escHtml(inv.dueDate):'')+'</span>'+remindLine+ppLine+'<div style="margin:8px 0">'+items+'</div>'+(inv.discount?'<div class="mut">Discount: −'+moneyFmt(inv.discount)+'</div>':'')+'<div><b>Total: <span class="st">'+moneyFmt(inv.total)+'</span></b>'+(inv.paidMethod?' <span class="mut">• paid via '+escHtml(inv.paidMethod)+(inv.paidAt?' on '+new Date(inv.paidAt).toLocaleDateString():'')+'</span>':'')+'</div>'+(inv.notes?'<div class="mut">Note: '+escHtml(inv.notes)+'</div>':'')+schedLine+'<div class="row" style="margin-top:10px">'+btns.join('')+'</div><div id="invEdit-'+inv.id+'"></div></div>';
   }).join('') || '<div class="empty"><p class="mut">No invoices yet.</p></div>';
 }
 async function invoiceAct(idv, action){
   let body={};
-  if(action==='mark-paid'){ const m=await appPrompt('Payment method (cash, zelle, check, other):','cash'); if(m===null) return; body={method:m||'cash'}; if(!await appConfirm('Mark invoice '+idv+' as PAID?')) return; }
+  if(action==='mark-paid'){ const m=await appPrompt('Payment method (cash, zelle, PayPal, check, other):','cash'); if(m===null) return; const dt=await appPrompt('Date paid (YYYY-MM-DD) — empty = today:',''); if(dt===null) return; body={method:m||'cash'}; if(dt && dt.trim()) body.date=dt.trim(); if(!await appConfirm('Mark invoice '+idv+' as PAID?')) return; }
   else if(action==='cancel'){ if(!await appConfirm('Cancel invoice '+idv+'?')) return; }
   else if(action==='send'){ if(!await appConfirm('Send invoice '+idv+' by email now?')) return; }
   else if(action==='remind'){ if(!await appConfirm('Send a payment reminder for invoice '+idv+'?\n\nThe customer gets an in-app notification and a reminder email with the payment link.')) return; }
@@ -2435,6 +2459,8 @@ function editInvoice(idv){
     +'<div id="invEditRows-'+idv+'">'+rows+'</div>'
     +'<button type="button" class="ghost" onclick="addInvoiceEditItem(\''+idv+'\')">+ Add line</button>'
     +'<div class="est-grid" style="margin-top:10px"><label>Discount $<input type="number" min="0" step="0.01" id="ieDiscount-'+idv+'" value="'+(inv.discount||0)+'" oninput="updateInvoiceEditSummary(\''+idv+'\')"></label><label>Notes<input id="ieNotes-'+idv+'" value="'+escHtml(inv.notes||'')+'"></label></div>'
+    +'<div class="est-grid" style="margin-top:10px"><label>Payment mode<select id="iePayMode-'+idv+'"><option value="document"'+(inv.payMode==='document'?' selected':'')+'>📄 SOLO DOCUMENTO — no payment</option><option value="paypal"'+(inv.payMode==='paypal'?' selected':'')+'>🅿️ COBRO PAYPAL — only its PayPal link</option><option value="stripe"'+((!inv.payMode||inv.payMode==='stripe')?' selected':'')+'>💳 Stripe — system checkout</option></select></label><label>PayPal payment link<input id="iePaypalLink-'+idv+'" value="'+escHtml(inv.paypalLink||'')+'" placeholder="https://www.paypal.com/invoice/p/#…"></label></div>'
+    +'<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" id="ieVendor-'+idv+'"'+(inv.vendor?' checked':'')+' style="width:auto;margin-top:3px"> <span><b>Vendor / B2B</b> <span class="mut">— never shows the HomeCare/member promo.</span></span></label>'
     +'<div class="est-summary" id="invEditSummary-'+idv+'"></div>'
     +'<div class="row"><button class="black" onclick="saveInvoiceEdit(\''+idv+'\')">Save changes</button><button class="ghost" onclick="cancelInvoiceEdit(\''+idv+'\')">Cancel</button></div></div>';
   updateInvoiceEditSummary(idv);
@@ -2445,7 +2471,7 @@ async function saveInvoiceEdit(idv){
   const name=document.getElementById('ieName-'+idv).value.trim();
   if(!name){ alert('Customer name is required.'); return; }
   if(!await appConfirm('Save changes to invoice '+idv+'?\n\nNew total: '+moneyFmt(f.total))) return;
-  try{ await api('/api/admin/invoices/'+idv,{method:'PUT', body:JSON.stringify({customerName:name, customerEmail:document.getElementById('ieEmail-'+idv).value.trim(), customerPhone:document.getElementById('iePhone-'+idv).value.trim(), jobId:document.getElementById('ieJob-'+idv).value.trim(), dueDate:document.getElementById('ieDue-'+idv).value, notes:document.getElementById('ieNotes-'+idv).value.trim(), items:f.items, discount:f.discount})});
+  try{ await api('/api/admin/invoices/'+idv,{method:'PUT', body:JSON.stringify({customerName:name, customerEmail:document.getElementById('ieEmail-'+idv).value.trim(), customerPhone:document.getElementById('iePhone-'+idv).value.trim(), jobId:document.getElementById('ieJob-'+idv).value.trim(), dueDate:document.getElementById('ieDue-'+idv).value, notes:document.getElementById('ieNotes-'+idv).value.trim(), items:f.items, discount:f.discount, payMode:document.getElementById('iePayMode-'+idv).value, paypalLink:document.getElementById('iePaypalLink-'+idv).value.trim(), vendor:document.getElementById('ieVendor-'+idv).checked})});
     loadInvoices();
   }catch(e){ alert(e.message); }
 }
@@ -2460,6 +2486,25 @@ function copyInvoiceLink(idv){
   const done=function(){ alert('Payment link copied:\n'+link); };
   if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done).catch(function(){ prompt('Copy the payment link:', link); });
   else prompt('Copy the payment link:', link);
+}
+// v131: the static, branded PDF/print document for an invoice — the mode
+// rules travel with it (document mode has NO payment content; PayPal mode
+// prints only its own PayPal link; Stripe prints the system link).
+async function printInvoice(idv){
+  try{ const d=await api('/api/admin/invoices/'+idv+'/print',{method:'POST', body:'{}'});
+    const w=window.open('', '_blank');
+    if(!w){ alert('Popup blocked — allow popups to open the PDF view.'); return; }
+    w.document.write(d.html); w.document.close();
+  }catch(e){ alert(e.message); }
+}
+// v131: PayPal API actions — create the invoice inside PayPal, or sync
+// its exact registry (number, status, amount, recipient) back.
+async function invoicePaypalAct(idv, action){
+  if(action==='paypal-create' && !await appConfirm('Create invoice '+idv+' inside PayPal and send it there?\n\nPayPal emails its own invoice to the customer; its link becomes the ONLY payment action on this invoice.')) return;
+  try{ const d=await api('/api/admin/invoices/'+idv+'/'+action,{method:'POST', body:'{}'});
+    if(d.invoice && d.invoice.paypalNumber) alert('PayPal invoice #'+d.invoice.paypalNumber+' · '+escHtml(d.invoice.paypalStatus||'')+' · '+moneyFmt(d.invoice.paypalAmount||0));
+    loadInvoices();
+  }catch(e){ alert(e.message); }
 }
 async function loadMyInvoices(){
   const el=document.getElementById('myInvoices'); if(!el) return;
@@ -4332,7 +4377,8 @@ function toggleWorkerDetail(wid, btn){
 // code inside each loader is the exact code loadAdmin ran.
 async function loadAdminRequests(){
   const rq=await api('/api/requests').catch(()=>({requests:[]}));
-  document.getElementById('adminRequests').innerHTML = rq.requests.map(function(r){ return '<div class="card" id="reqcard-'+r.id+'"><b>'+r.id+'</b> — '+escHtml(r.service)+' <span class="pill">'+escHtml(r.status)+'</span>'+estimateStatusBadgeHtml(r)+(r.techCreated?'<span class=\"pill\" style=\"background:#7c3aed;color:#fff\">🧾 Tech estimate · '+escHtml(r.createdByWorkerName||'')+'</span>':'')+'<br><span class="mut">'+escHtml(r.customerName||'Customer')+(r.customerEmail?' • '+escHtml(r.customerEmail):'')+(r.customerPhone?' • '+escHtml(r.customerPhone):'')+'<br>'+escHtml(r.description)+' • '+escHtml(r.city)+' • '+escHtml(r.address)+' • '+escHtml(r.when)+'</span>'+estimateHtml(r,false)+(r.estimate?'<div style="margin:8px 0"><button class="ghost" onclick="copyEstimateLink(\''+r.id+'\')">Copy public estimate link</button> <span class="mut">no account needed — customer approves + pays from the link</span></div>':'')+adminPaymentHtml(r)+adminHoldPanelHtml(r)+threadHtml(r)+(r.customerPhone?'<div style="margin-top:8px">'+relayBtn125('order',r.id,DISP125.en)+'</div>':'')+estimateBuilderHtml(r)+'<div style="margin-top:10px"><button class="ghost" onclick="delRequest(\''+r.id+'\')">Delete quote/request</button></div>'+(r.quote!=null?'<div style="margin-top:10px;border-top:1px dashed #33333b;padding-top:10px"><b>Post as a job for the workers</b> <span class="mut">(prefilled from this quote — you confirm before posting)</span><br><span class="mut">Worker pay $</span> <input id="jp-'+r.id+'" type="number" style="width:120px" value="'+(r.quote?Math.round(r.quote*2/3):'')+'"> <span class="mut">Customer price $'+(r.quote||'')+' • Extra info for the worker (Team only, customer never sees this)</span><br><input id="jn-'+r.id+'" placeholder="Gate code, parking, tools needed, heads-up..." style="width:100%"><br><button class="black" onclick="postFromRequest(\''+r.id+'\','+(r.quote||0)+')">Review & post job</button></div>':'')+'</div>'; }).join('') || '<div class="empty"><p class="mut">No requests yet.</p></div>';
+  window._adminReqList = rq.requests;
+  document.getElementById('adminRequests').innerHTML = adminReqTabsHtml(rq.requests) + filterAdminReqs(rq.requests).map(function(r){ return '<div class="card" id="reqcard-'+r.id+'"><b>'+r.id+'</b> — '+escHtml(r.service)+' <span class="pill">'+escHtml(r.status)+'</span>'+estimateStatusBadgeHtml(r)+(r.techCreated?'<span class=\"pill\" style=\"background:#7c3aed;color:#fff\">🧾 Tech estimate · '+escHtml(r.createdByWorkerName||'')+'</span>':'')+'<br><span class="mut">'+escHtml(r.customerName||'Customer')+(r.customerEmail?' • '+escHtml(r.customerEmail):'')+(r.customerPhone?' • '+escHtml(r.customerPhone):'')+'<br>'+escHtml(r.description)+' • '+escHtml(r.city)+' • '+escHtml(r.address)+' • '+escHtml(r.when)+'</span>'+estimateHtml(r,false)+(r.estimate?'<div style="margin:8px 0"><button class="ghost" onclick="copyEstimateLink(\''+r.id+'\')">Copy public estimate link</button> <span class="mut">no account needed — customer approves + pays from the link</span></div>':'')+adminPaymentHtml(r)+adminHoldPanelHtml(r)+threadHtml(r)+(r.customerPhone?'<div style="margin-top:8px">'+relayBtn125('order',r.id,DISP125.en)+'</div>':'')+estimateFollowUpsHtml(r)+estimateBuilderHtml(r)+'<div style="margin-top:10px"><button class="ghost" onclick="delRequest(\''+r.id+'\')">Delete quote/request</button></div> <button class="ghost" onclick="delEstimateOnly(\''+r.id+'\')>Delete estimate only</button>'+(r.quote!=null?'<div style="margin-top:10px;border-top:1px dashed #33333b;padding-top:10px"><b>Post as a job for the workers</b> <span class="mut">(prefilled from this quote — you confirm before posting)</span><br><span class="mut">Worker pay $</span> <input id="jp-'+r.id+'" type="number" style="width:120px" value="'+(r.quote?Math.round(r.quote*2/3):'')+'"> <span class="mut">Customer price $'+(r.quote||'')+' • Extra info for the worker (Team only, customer never sees this)</span><br><input id="jn-'+r.id+'" placeholder="Gate code, parking, tools needed, heads-up..." style="width:100%"><br><button class="black" onclick="postFromRequest(\''+r.id+'\','+(r.quote||0)+')">Review & post job</button></div>':'')+'</div>'; }).join('') || '<div class="empty"><p class="mut">No requests yet.</p></div>';
   window._adminReqCache={}; rq.requests.forEach(function(r){ window._adminReqCache[r.id]=r; seedEstimateBuilder(r); });
   sndAdminRequests(rq.requests);
 }
@@ -4377,7 +4423,8 @@ async function loadAdminWorkers(){
 }
 async function loadAdminJobs(){
   const jb=await api('/api/jobs').catch(()=>({jobs:[]}));
-  document.getElementById('adminJobs').innerHTML = jb.jobs.map(j=>'<div class="card"><b>'+j.id+'</b> — '+escHtml(j.service)+' <span class="pill">'+escHtml(j.status)+'</span> • Pay offer $'+escHtml(j.payOffer)+'<br><span class="mut">'+escHtml(j.city)+' • '+escHtml(j.when)+' • Customer: '+escHtml(j.customerName||'—')+' '+escHtml(j.customerPhone||'')+' • '+escHtml(j.address||'')+'</span>'+(j.assignedWorkerId?jobChatHtml(j)+(j.infoReleased?'<div style="margin-top:8px"><span class="pill">Address & time shared with worker</span> <button class="ghost" onclick="releaseInfo(\''+j.id+'\',false)">Hide from worker</button></div>':'<div style="margin-top:8px"><button class="black" onclick="releaseInfo(\''+j.id+'\',true)">Confirm & share address/time with worker</button> <span class="mut">Worker never sees the customer name or phone.</span></div>'):'<br><span class="mut">Job chat opens when a worker claims this job.</span>')+(j.checkedInAt?'<div style="margin-top:6px"><span class="pill">📍 Checked in: '+escHtml(fmtDateTime128(j.checkedInAt))+'</span></div>':'')+(j.rating?'<div style="margin-top:6px"><b>Customer rating:</b> <span style="color:#b26a00">'+'\u2605'.repeat(j.rating)+'\u2606'.repeat(5-j.rating)+'</span>'+(j.reviewText?' \u2014 &ldquo;'+escHtml(j.reviewText)+'&rdquo;':'')+' <span class="pill">'+(j.reviewPublished?'Published':'Not published')+'</span></div>':'')+jobTimelineHtml(j)+payoutHtml(j)+trackBlockHtml(j,'admin')+(j.status==='Open'?connectOverrideHtml(j):'')+'<div style="margin-top:8px"><button class="ghost" onclick="delJob(\''+j.id+'\')">Cancel job</button></div>'+'</div>').join('') || '<div class="empty"><p class="mut">No jobs yet.</p></div>';
+  window._adminJobList = jb.jobs;
+  document.getElementById('adminJobs').innerHTML = adminJobTabsHtml(jb.jobs) + filterAdminJobs(jb.jobs).map(j=>'<div class="card"><b>'+j.id+'</b> — '+escHtml(j.service)+' <span class="pill">'+escHtml(j.status)+'</span> • Pay offer $'+escHtml(j.payOffer)+'<br><span class="mut">'+escHtml(j.city)+' • '+escHtml(j.when)+' • Customer: '+escHtml(j.customerName||'—')+' '+escHtml(j.customerPhone||'')+' • '+escHtml(j.address||'')+'</span>'+(j.assignedWorkerId?jobChatHtml(j)+(j.infoReleased?'<div style="margin-top:8px"><span class="pill">Address & time shared with worker</span> <button class="ghost" onclick="releaseInfo(\''+j.id+'\',false)">Hide from worker</button></div>':'<div style="margin-top:8px"><button class="black" onclick="releaseInfo(\''+j.id+'\',true)">Confirm & share address/time with worker</button> <span class="mut">Worker never sees the customer name or phone.</span></div>'):'<br><span class="mut">Job chat opens when a worker claims this job.</span>')+(j.checkedInAt?'<div style="margin-top:6px"><span class="pill">📍 Checked in: '+escHtml(fmtDateTime128(j.checkedInAt))+'</span></div>':'')+(j.rating?'<div style="margin-top:6px"><b>Customer rating:</b> <span style="color:#b26a00">'+'\u2605'.repeat(j.rating)+'\u2606'.repeat(5-j.rating)+'</span>'+(j.reviewText?' \u2014 &ldquo;'+escHtml(j.reviewText)+'&rdquo;':'')+' <span class="pill">'+(j.reviewPublished?'Published':'Not published')+'</span></div>':'')+jobTimelineHtml(j)+payoutHtml(j)+trackBlockHtml(j,'admin')+(j.status==='Open'?connectOverrideHtml(j):'')+'<div style="margin-top:8px"><button class="ghost" onclick="delJob(\''+j.id+'\')">Cancel job</button></div>'+'</div>').join('') || '<div class="empty"><p class="mut">No jobs yet.</p></div>';
   initTrackMaps(jb.jobs);
   return jb.jobs;
 }
@@ -4485,7 +4532,7 @@ async function createCartLink(){
   const nameProblem = builderNameProblem(); if(nameProblem){ alert(nameProblem); return; }
   const out=document.getElementById('cartLinkOut');
   try{
-    const d=await api('/api/admin/carts',{method:'POST', body:JSON.stringify({ items:cartDraft, customerName:document.getElementById('cartCustName').value.trim(), customerPhone:document.getElementById('cartCustPhone').value.trim(), customerEmail:document.getElementById('cartCustEmail').value.trim(), note:document.getElementById('cartNote').value.trim(), lang:(document.getElementById('cartLang')||{}).value||'en', payFull:!!(document.getElementById('cartPayFull')||{}).checked })});
+    const d=await api('/api/admin/carts',{method:'POST', body:JSON.stringify({ items:cartDraft, customerName:document.getElementById('cartCustName').value.trim(), customerPhone:document.getElementById('cartCustPhone').value.trim(), customerEmail:document.getElementById('cartCustEmail').value.trim(), note:document.getElementById('cartNote').value.trim(), lang:(document.getElementById('cartLang')||{}).value||'en', payFull:!!(document.getElementById('cartPayFull')||{}).checked, dueToBook:(function(){ const v=parseFloat((document.getElementById('cartDueToBook')||{}).value); return isFinite(v)&&v>0?v:0; })() })});
     const url=d.cart.link;
     out.innerHTML='<b>Cart link ready:</b> <a href="'+url+'" target="_blank" rel="noopener">'+url+'</a> <button type="button" class="ghost" onclick="copyCartLink(\''+d.cart.id+'\')">Copy link</button><br><span class="mut">Send it to the customer — they fill their info, decide on HomeCare, and pay the deposit to book. The booked order lands in Customer requests.</span>';
     cartDraft=[]; renderCartLines();
@@ -4519,6 +4566,7 @@ async function editCart(idv){
     document.getElementById('cartNote').value=c.note||'';
     const langSel=document.getElementById('cartLang'); if(langSel) langSel.value=c.lang||'en';
     const pfSel=document.getElementById('cartPayFull'); if(pfSel) pfSel.checked=!!c.payFull; // v100: the charge-in-full toggle reflects the cart being edited
+    const dtbSel=document.getElementById('cartDueToBook'); if(dtbSel) dtbSel.value=c.dueToBook?c.dueToBook:''; // v131: the custom down payment rides the same edit
     document.getElementById('cartLinkOut').innerHTML='';
     setCartEditUi();
     renderCartLines();
@@ -4530,6 +4578,7 @@ function cancelCartEdit(){
   ['cartCustName','cartCustPhone','cartCustEmail','cartNote'].forEach(function(id){ const el=document.getElementById(id); if(el) el.value=''; });
   const langSel=document.getElementById('cartLang'); if(langSel) langSel.value='en';
   const pfSel=document.getElementById('cartPayFull'); if(pfSel) pfSel.checked=false; // v100
+  const dtbSel2=document.getElementById('cartDueToBook'); if(dtbSel2) dtbSel2.value='';
   document.getElementById('cartLinkOut').innerHTML='';
   setCartEditUi();
   renderCartLines();
@@ -4540,7 +4589,7 @@ async function saveCartEdit(){
   const nameProblem = builderNameProblem(); if(nameProblem){ alert(nameProblem); return; }
   const idv=cartEditId;
   try{
-    const d=await api('/api/admin/carts/'+idv,{method:'PUT', body:JSON.stringify({ items:cartDraft, customerName:document.getElementById('cartCustName').value.trim(), customerPhone:document.getElementById('cartCustPhone').value.trim(), customerEmail:document.getElementById('cartCustEmail').value.trim(), note:document.getElementById('cartNote').value.trim(), lang:(document.getElementById('cartLang')||{}).value||'en', payFull:!!(document.getElementById('cartPayFull')||{}).checked })});
+    const d=await api('/api/admin/carts/'+idv,{method:'PUT', body:JSON.stringify({ items:cartDraft, customerName:document.getElementById('cartCustName').value.trim(), customerPhone:document.getElementById('cartCustPhone').value.trim(), customerEmail:document.getElementById('cartCustEmail').value.trim(), note:document.getElementById('cartNote').value.trim(), lang:(document.getElementById('cartLang')||{}).value||'en', payFull:!!(document.getElementById('cartPayFull')||{}).checked, dueToBook:(function(){ const v=parseFloat((document.getElementById('cartDueToBook')||{}).value); return isFinite(v)&&v>0?v:0; })() })});
     const url=d.cart.link;
     cancelCartEdit();
     document.getElementById('cartLinkOut').innerHTML='<b>Cart '+idv+' updated:</b> total now <b>'+moneyFmt(d.cart.listTotal)+'</b> (member '+moneyFmt(d.cart.memberTotal)+') — same link: <a href="'+url+'" target="_blank" rel="noopener">'+url+'</a> <button type="button" class="ghost" onclick="copyCartLink(\''+idv+'\')">Copy link</button>';
@@ -4704,11 +4753,11 @@ async function loadAdminCartRescue(){
     // deposits-waiting total. No remind/copy-text buttons here: an
     // archived cart gets no reminder channel, only revive.
     if (archived129.length) {
-      h += '<div class="card"><b>🗄️ ' + S.archivedTitle + ':</b> ' + S.archivedTpl.replace('{n}', d.archivedCount || archived129.length) + '<br><span class="mut">' + S.archivedNote + '</span></div>';
+      h += '<div class="card"><b>🗄️ ' + S.archivedTitle + ':</b> ' + S.archivedTpl.replace('{n}', d.archivedCount || archived129.length) + '<br><span class="mut">' + S.archivedNote + '</span> <button class="ghost" onclick="cleanupArchivedCarts()">🧹 Delete all archived</button></div>';
       h += archived129.map(r => {
         const contact = [r.customerEmail, r.customerPhone].filter(Boolean).map(escHtml).join(' • ');
         const age = r.ageDays > 0 ? S.daysOldTpl.replace('{d}', r.ageDays) : S.today;
-        return '<div class="card"><b>' + escHtml(r.id) + '</b> — ' + escHtml(r.customerName || '') + ' <span class="pill" style="background:#6b6762">archived</span><br><span class="mut">' + contact + (contact ? ' · ' : '') + age + (r.archivedAt ? ' · ' + S.archivedOn + ' ' + escHtml(String(r.archivedAt).slice(0, 10)) : '') + '</span><div style="margin-top:6px">' + S.total + ': <b>' + moneyFmt(r.total || 0) + '</b></div><div class="row" style="margin-top:8px"><button class="black" onclick="cartRescueUnarchive(\'' + r.id + '\')">' + S.unarchive + '</button> <a href="' + escHtml(r.link || '') + '" target="_blank" rel="noopener">' + S.openLink + '</a></div></div>';
+        return '<div class="card"><b>' + escHtml(r.id) + '</b> — ' + escHtml(r.customerName || '') + ' <span class="pill" style="background:#6b6762">archived</span><br><span class="mut">' + contact + (contact ? ' · ' : '') + age + (r.archivedAt ? ' · ' + S.archivedOn + ' ' + escHtml(String(r.archivedAt).slice(0, 10)) : '') + '</span><div style="margin-top:6px">' + S.total + ': <b>' + moneyFmt(r.total || 0) + '</b></div><div class="row" style="margin-top:8px"><button class="black" onclick="cartRescueUnarchive(\'' + r.id + '\')">' + S.unarchive + '</button> <button class="ghost" onclick="delCart(\'' + r.id + '\')>Delete</button> <a href="' + escHtml(r.link || '') + '" target="_blank" rel="noopener">' + S.openLink + '</a></div></div>';
       }).join('');
     }
     host.innerHTML = h;
@@ -5028,7 +5077,7 @@ async function loadAdminCarts(){
     // v100: depFor90 takes the cart too — a payFull cart's amount due
     // is its FULL total (the same number its page shows), never the
     // deposit law's split.
-    const depFor90=function(total,cart){ const t=Number(total)||0; if(cart&&(cart.payFull||cart.payFullEffective)) return t; return t<=300?Math.min(50,t):Math.round(t*40)/100; };
+    const depFor90=function(total,cart){ const t=Number(total)||0; if(cart&&(cart.payFull||cart.payFullEffective)) return t; if(cart&&Number(cart.dueToBook)>0) return Math.min(Number(cart.dueToBook),t); return t<=300?Math.min(50,t):Math.round(t*40)/100; };
     const open90=d.carts.filter(function(c){ return c.status==='open'; });
     let head90='';
     if(open90.length){
@@ -5045,9 +5094,27 @@ async function loadAdminCarts(){
       const age90=c.status==='open'?ageDays90(c):0;
       const stalePill90=(c.status==='open'&&age90>=7)?' <span class="pill adm-stale">⏰ STALE · '+age90+'d waiting</span>':'';
       const dormLine90=c.status==='open'?'<br><span class="adm-age">⏳ Waiting '+(age90===0?'since today':(age90===1?'1 day':age90+' days'))+' — '+((c.payFull||c.payFullEffective)?'full payment to book <b>':'deposit to book <b>')+moneyFmt(depFor90(c.listTotal,c))+'</b>'+(Math.abs(depFor90(c.memberTotal,c)-depFor90(c.listTotal,c))>=0.01?' · member '+moneyFmt(depFor90(c.memberTotal,c)):'')+'</span>':'';
-      return '<div class="card"><b>'+c.id+'</b> '+badge+stalePill90+'<br><span class="mut">'+items+'</span><br>Total <b>'+moneyFmt(c.listTotal)+'</b> • member '+moneyFmt(c.memberTotal)+dormLine90+(c.customerName?' • for '+escHtml(c.customerName):'')+(c.payState?'<br><span class="mut">💰 Deposit '+moneyFmt(c.payState.deposit)+' in (40%) · balance '+moneyFmt(c.payState.balance)+(c.payState.balancePaid?' PAID ✓':' due at completion')+'</span>'+(c.payState.adjustments&&c.payState.adjustments.length?'<br><span class="mut">🧾 '+c.payState.adjustments.map(function(a){ return (a.delta<0?'-':'+')+moneyFmt(Math.abs(a.delta))+(a.note?' — '+escHtml(a.note):''); }).join(' · ')+'</span>':''):'')+'<div style="margin-top:8px"><button type="button" class="ghost" onclick="copyCartLink(\''+c.id+'\')">Copy link</button>'+(c.status==='open'?' <button type="button" class="ghost" onclick="editCart(\''+c.id+'\')">Edit</button>':'')+(c.payState&&!c.payState.balancePaid?' <button type="button" class="ghost" onclick="adjustCartBalance(\''+c.id+'\')">Adjust balance</button> <button type="button" class="ghost" onclick="addCartTravel(\''+c.id+'\')">+ Travel $25</button>':'')+' <a href="'+c.link+'" target="_blank" rel="noopener">Open</a>'+(c.status==='archived'?' <button type="button" class="ghost" onclick="cartRescueUnarchive(\''+c.id+'\')">Unarchive / revive</button>':'')+(c.status==='open'?' <button type="button" class="ghost" onclick="cancelCart(\''+c.id+'\')">Cancel cart</button>':'')+'</div></div>';
+      return '<div class="card"><b>'+c.id+'</b> '+badge+stalePill90+'<br><span class="mut">'+items+'</span><br>Total <b>'+moneyFmt(c.listTotal)+'</b> • member '+moneyFmt(c.memberTotal)+dormLine90+(c.customerName?' • for '+escHtml(c.customerName):'')+(c.payState?'<br><span class="mut">💰 Deposit '+moneyFmt(c.payState.deposit)+' in (40%) · balance '+moneyFmt(c.payState.balance)+(c.payState.balancePaid?' PAID ✓':' due at completion')+'</span>'+(c.payState.adjustments&&c.payState.adjustments.length?'<br><span class="mut">🧾 '+c.payState.adjustments.map(function(a){ return (a.delta<0?'-':'+')+moneyFmt(Math.abs(a.delta))+(a.note?' — '+escHtml(a.note):''); }).join(' · ')+'</span>':''):'')+'<div style="margin-top:8px"><button type="button" class="ghost" onclick="copyCartLink(\''+c.id+'\')">Copy link</button>'+(c.status==='open'?' <button type="button" class="ghost" onclick="editCart(\''+c.id+'\')">Edit</button>':'')+(c.payState&&!c.payState.balancePaid?' <button type="button" class="ghost" onclick="adjustCartBalance(\''+c.id+'\')">Adjust balance</button> <button type="button" class="ghost" onclick="addCartTravel(\''+c.id+'\')">+ Travel $25</button>':'')+' <a href="'+c.link+'" target="_blank" rel="noopener">Open</a>'+(c.status==='archived'?' <button type="button" class="ghost" onclick="cartRescueUnarchive(\''+c.id+'\')">Unarchive / revive</button>':'')+(c.status==='open'?' <button type="button" class="ghost" onclick="cancelCart(\''+c.id+'\')">Cancel cart</button>':'')+(c.status!=='paid'?' <button type="button" class="ghost" onclick="delCart(\''+c.id+'\')>Delete</button>':'')+'</div>'
+      +(c.status!=='cancelled'?'<div style="margin-top:8px;border-top:1px dashed var(--line);padding-top:8px"><span class="mut">📄 Create from this cart:</span> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'view\')">Solo view</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'estimate\')">Estimate</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'invoice-view\')">Crear invoice — solo ver</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'invoice-paypal\')">Crear invoice PayPal</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'invoice-stripe\')">Crear invoice Stripe</button>'+((c.documents&&c.documents.length)?'<br><span class="mut">Documents from this cart: '+c.documents.map(function(dc){ return escHtml(dc.kind)+(dc.mode?' ('+escHtml(dc.mode)+')':'')+' '+escHtml(dc.id); }).join(' · ')+'</span>':'')+'</div>':'')+'</div>';
     }).join('');
   }catch(e){ box.innerHTML=''; }
+}
+// v131: THE BUILDER'S FIVE OUTPUTS — one cart, five documents, plain
+// labels (Gabriel, 2026-12-24): Solo view / Estimate / Crear invoice —
+// solo ver / Crear invoice PayPal / Crear invoice Stripe. The server
+// creates each in the SAME invoice/estimate stores and stamps it on
+// the cart, so admin always shows one clean record per document.
+async function cartDocAct(cartId, output){
+  const labels={'view':'Solo view (document only — no payment, no approval)','estimate':'Estimate (the client approves it; approval goes straight to collecting the Due to book)','invoice-view':'Crear invoice — solo ver (Modo A: document only, no payment)','invoice-paypal':'Crear invoice PayPal (Modo B: only its PayPal link pays)','invoice-stripe':'Crear invoice Stripe (system checkout)'};
+  let vendor=false;
+  if(output==='estimate'||output.indexOf('invoice')===0){ vendor=await appConfirm('Is this a VENDOR / B2B document?\n\nOK = YES — vendor: NO member promo and NO member pricing, ever.\nCancel = NO — normal customer document.'); }
+  if(!await appConfirm('Create "'+(labels[output]||output)+'" from cart '+cartId+(vendor?' as a VENDOR document':'')+'?')) return;
+  try{
+    const d=await api('/api/admin/carts/'+cartId+'/document',{method:'POST', body:JSON.stringify({output:output, vendor:vendor})});
+    const doc=d.document||{};
+    alert('Created: '+(doc.kind||output)+' '+doc.id+'\n'+(doc.link||'')+'\n\nFind it in the '+(doc.kind==='estimate'?'Customer requests (estimates)':'Invoices')+' list — it is stamped on this cart too.');
+    loadAdminCarts(); if(doc.kind!=='estimate') loadInvoices();
+  }catch(e){ alert(e.message); }
 }
 async function cancelCart(idv){
   if(!await appConfirm('Cancel this cart link? The customer will no longer be able to pay it.')) return;
@@ -6136,6 +6203,107 @@ async function saveWorkerEdit(idv){
   }catch(e){ alert(e.message); }
 }
 async function delRequest(idv){ if(!await appConfirm('Delete quote/request '+idv+'? This removes the request and its messages for good.')) return; await api('/api/requests/'+idv,{method:'DELETE'}); loadAdminRequests(); loadCalendar(); }
+// ---------- v132: admin views (Activas / Inactivas / Cerradas) + estimate follow-ups + Gabriel's controls ----------
+let adminReqView = 'activas';
+function reqViewOf(r){ if (r.estimate && r.estimate.lifecycle === 'closed-db') return 'inactivas'; if (['Closed', 'Cancelled', 'Declined'].includes(r.status)) return 'cerradas'; return 'activas'; }
+function filterAdminReqs(list){ if (adminReqView === 'todas') return list; return list.filter(function(r){ return reqViewOf(r) === adminReqView; }); }
+function adminReqTabsHtml(list){
+  const c = { activas: 0, inactivas: 0, cerradas: 0 };
+  list.forEach(function(r){ c[reqViewOf(r)]++; });
+  const btn = function(v, label, n){ return '<button type="button" class="' + (adminReqView === v ? 'black' : 'ghost') + '" onclick="setAdminReqView(\'' + v + '\')">' + label + ' (' + n + ')</button>'; };
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">' + btn('activas', 'Activas', c.activas) + btn('inactivas', 'Inactivas \u2014 en base de datos', c.inactivas) + btn('cerradas', 'Cerradas', c.cerradas) + btn('todas', 'Todas', list.length) + (adminReqView === 'inactivas' && c.inactivas ? ' <button type="button" class="ghost" onclick="cleanupClosedEstimates()">\U0001f9f9 Limpiar inactivas (borra solo el estimado)</button>' : '') + '</div>';
+}
+function setAdminReqView(v){ adminReqView = v; loadAdminRequests(); }
+async function cleanupClosedEstimates(){
+  if (!await appConfirm('Clear the ESTIMATE on every Inactiva (Cerrado \u2014 en base de datos) record? The request and the client stay in the CRM \u2014 only the estimate is removed.')) return;
+  try { const d = await api('/api/admin/estimates/cleanup-closed', { method: 'POST' }); alert('Cleared ' + d.cleared + ' estimate(s).'); } catch (e) { alert(e.message); }
+  loadAdminRequests();
+}
+function estimateFollowUpsHtml(r){
+  const e = r.estimate; if (!e || !Array.isArray(e.followUps) || !e.followUps.length) return '';
+  window._fuDrafts = window._fuDrafts || {};
+  const closed = e.lifecycle === 'closed-db';
+  const next = e.followUps.find(function(f){ return f.status === 'draft'; });
+  let x = '<div style="margin:8px 0;border:1px dashed #4a4a52;border-radius:8px;padding:8px 10px"><b>\U0001f4ec Follow-ups</b> ' + (closed ? '<span class="pill" style="background:#6b6762;color:#fff">Cerrado \u2014 en base de datos</span>' : '<span class="pill">Activa</span>') + (next && !closed ? ' <span class="mut">Next: Week ' + next.week + (next.kind === 'final' ? ' (final)' : '') + ' \u00b7 due ' + escHtml(String(next.dueAt).slice(0, 10)) + '</span>' : '') + (closed ? ' <button type="button" class="ghost" onclick="reactivateEstimate(\'' + r.id + '\')">Reactivar</button>' : '');
+  x += e.followUps.map(function(f, i){
+    const key = r.id + ':' + i; window._fuDrafts[key] = f.draft || '';
+    const st = f.status === 'sent' ? '\u2705 sent ' + String(f.sentAt || '').slice(0, 10) : (f.status === 'cancelled' ? 'cancelled' : 'draft \u00b7 due ' + String(f.dueAt).slice(0, 10));
+    return '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:5px"><span style="flex:1" class="mut">Week ' + f.week + (f.kind === 'final' ? ' \u2014 FINAL (el \u00faltimo)' : '') + ' \u00b7 ' + st + '</span>' + (f.status === 'draft' ? '<button type="button" class="ghost" onclick="copyFollowUpDraft(\'' + key + '\')">Copy draft</button> <button type="button" class="ghost" onclick="markFollowUpSent(\'' + r.id + '\',' + i + ')">Mark sent</button>' : '') + '</div>';
+  }).join('');
+  return x + '<div class="mut" style="margin-top:4px">Drafts only \u2014 nothing sends itself. Copy it, send it yourself, then mark it sent.</div></div>';
+}
+async function copyFollowUpDraft(key){
+  const t = (window._fuDrafts || {})[key] || '';
+  if (!t) { alert('Draft not found \u2014 reload the list.'); return; }
+  try { await navigator.clipboard.writeText(t); alert('Draft copied \u2014 paste it where you send it.'); } catch (e) { prompt('Copy the draft:', t); }
+}
+async function markFollowUpSent(reqId, idx){
+  try { await api('/api/admin/requests/' + reqId + '/estimate/followups/' + idx + '/sent', { method: 'POST' }); } catch (e) { alert(e.message); }
+  loadAdminRequests();
+}
+async function reactivateEstimate(reqId){
+  if (!await appConfirm('Reactivate this estimate from the database? It gets a fresh 30-day validity and a new weekly follow-up plan.')) return;
+  try { await api('/api/admin/requests/' + reqId + '/estimate/reactivate', { method: 'POST' }); } catch (e) { alert(e.message); }
+  loadAdminRequests();
+}
+async function delEstimateOnly(reqId){
+  if (!await appConfirm('Delete ONLY the estimate on ' + reqId + '? The request and the client stay in the CRM.')) return;
+  try { await api('/api/admin/requests/' + reqId + '/estimate', { method: 'DELETE' }); } catch (e) { alert(e.message); }
+  loadAdminRequests();
+}
+let adminJobView = 'activas';
+function jobViewOf(j){ if (j.status === 'Done \u2014 photos sent' || j.status === 'Closed') return 'cerradas'; return 'activas'; }
+function filterAdminJobs(list){ if (adminJobView === 'todas') return list; return list.filter(function(j){ return jobViewOf(j) === adminJobView; }); }
+function adminJobTabsHtml(list){
+  const c = { activas: 0, cerradas: 0 };
+  list.forEach(function(j){ c[jobViewOf(j)]++; });
+  const btn = function(v, label, n){ return '<button type="button" class="' + (adminJobView === v ? 'black' : 'ghost') + '" onclick="setAdminJobView(\'' + v + '\')">' + label + ' (' + n + ')</button>'; };
+  return '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">' + btn('activas', 'Activas', c.activas) + btn('cerradas', 'Cerradas', c.cerradas) + btn('todas', 'Todas', list.length) + '</div>';
+}
+function setAdminJobView(v){ adminJobView = v; loadAdminJobs(); }
+async function delCart(idv){
+  if (!await appConfirm('Delete cart ' + idv + ' for good? This is your clean-up \u2014 the record is removed, not archived.')) return;
+  try { await api('/api/admin/carts/' + idv, { method: 'DELETE' }); } catch (e) { alert(e.message); }
+  if (typeof loadAdminCartRescue === 'function') loadAdminCartRescue();
+  if (typeof loadAdminCarts === 'function') loadAdminCarts();
+}
+async function cleanupArchivedCarts(){
+  if (!await appConfirm('Delete ALL archived carts for good? Open and paid carts are not touched.')) return;
+  try { const d = await api('/api/admin/carts/cleanup-archived', { method: 'POST' }); alert('Deleted ' + d.deleted + ' archived cart(s).'); } catch (e) { alert(e.message); }
+  if (typeof loadAdminCartRescue === 'function') loadAdminCartRescue();
+  if (typeof loadAdminCarts === 'function') loadAdminCarts();
+}
+// ---------- v132: Builder \u2014 draft a cart from a pasted descripci\u00f3n ----------
+let parsedCartDraft = null;
+async function parseDescriptionDraft(){
+  const txt = (document.getElementById('cartDescText') || {}).value || '';
+  const box = document.getElementById('cartDescPreview'); if (!box) return;
+  if (!txt.trim()) { box.innerHTML = '<p class="mut">Paste a description first.</p>'; return; }
+  box.innerHTML = '<p class="mut">Reading\u2026</p>';
+  try {
+    const d = await api('/api/admin/carts/parse-description', { method: 'POST', body: JSON.stringify({ text: txt }) });
+    parsedCartDraft = d.draft;
+    const dr = d.draft;
+    box.innerHTML = '<div class="card" style="padding:8px 10px"><b>Draft \u2014 review before creating</b><br><span class="mut">Customer: ' + escHtml(dr.customerName || '\u2014') + (dr.customerPhone ? ' \u00b7 ' + escHtml(dr.customerPhone) : '') + (dr.customerEmail ? ' \u00b7 ' + escHtml(dr.customerEmail) : '') + '<br>Address: ' + escHtml(dr.address || '\u2014') + (dr.city ? ' \u00b7 ' + escHtml(dr.city) : '') + (dr.zip ? ' ' + escHtml(dr.zip) : '') + '</span>'
+      + (dr.items.length ? dr.items.map(function(it){ return '<br>\u2022 ' + escHtml(it.name) + ' \u00d7' + it.qty + ' \u2014 ' + moneyFmt(it.unitPrice) + ' <span class="mut">(' + (it.priceFrom === 'text' ? 'price from the text' : 'MENU price') + ')</span>'; }).join('') : '<br><span class="mut">No lines matched.</span>')
+      + (dr.flags.length ? '<div style="margin-top:6px;color:#b26a00">\u26a0\ufe0f ' + dr.flags.map(escHtml).join('<br>\u26a0\ufe0f ') + '</div>' : '')
+      + '<div style="margin-top:8px"><button type="button" class="black" onclick="createCartFromParsed()">Create cart with this draft</button></div></div>';
+  } catch (e) { box.innerHTML = '<p class="mut">\u26a0\ufe0f ' + escHtml(e.message || 'failed') + '</p>'; }
+}
+async function createCartFromParsed(){
+  if (!parsedCartDraft) return;
+  const dr = parsedCartDraft;
+  if (!dr.items.length) { alert('The draft has no lines \u2014 add services in the Builder by hand.'); return; }
+  try {
+    const note = 'From pasted description.' + (dr.address ? ' Address in text: ' + dr.address + (dr.city ? ', ' + dr.city : '') + (dr.zip ? ' ' + dr.zip : '') + '.' : '');
+    const d = await api('/api/admin/carts', { method: 'POST', body: JSON.stringify({ items: dr.items, customerName: dr.customerName || '', customerPhone: dr.customerPhone || '', customerEmail: dr.customerEmail || '', note }) });
+    alert('Cart created: ' + d.cart.id + ' \u2014 it is in the Builder list.');
+    parsedCartDraft = null;
+    const box = document.getElementById('cartDescPreview'); if (box) box.innerHTML = '';
+    if (typeof loadAdminCarts === 'function') loadAdminCarts();
+  } catch (e) { alert(e.message); }
+}
+
 async function delJob(idv){ if(!await appConfirm('Cancel job '+idv+'? Workers will no longer see it.')) return; await api('/api/jobs/'+idv,{method:'DELETE'}); const jobsDel = await loadAdminJobs(); loadCalendar(); loadAdminMap(jobsDel); }
 async function delWorker(idv, name){ if(!await appConfirm('Delete worker '+(name||idv)+'? This removes their account for good. Any job they claimed goes back to Open.')) return; await api('/api/workers/'+idv,{method:'DELETE'}); loadAdminWorkers(); const jobsDelW = await loadAdminJobs(); loadAdminCaptains(); loadAdminMap(jobsDelW); }
 // ---------- Dispatch picker (v41) ----------

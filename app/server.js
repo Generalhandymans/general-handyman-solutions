@@ -6,6 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+// v131: PayPal Invoicing API client (env-credentialed; see paypal.js).
+const { paypalConfigured, paypalWebhookConfigured, paypalCreateAndSendInvoice, paypalGetInvoice, paypalVerifyWebhook } = require('./paypal');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -1286,7 +1288,9 @@ function buildEstimatePdf(rq) {
   if (e.discountAmount > 0) lines.push((e.memberDiscount ? 'HomeCare member discount' : 'Discount') + ' (' + e.discountPct + '%): -' + usd(e.discountAmount));
   if (e.credit > 0) lines.push('Appointment credit: -' + usd(e.credit));
   if (estimateHasMaterials(e)) lines.push('Materials included: ' + usd(e.materialSubtotal));
-  lines.push('TOTAL: ' + usd(e.total), 'Due to book: ' + usd(e.bookingDue) + '    Balance at completion: ' + usd(e.balanceDue));
+  // v131: the charge the client pays FIRST leads the totals block —
+  // the Due to book is the headline number of the PDF, not a footnote.
+  lines.push('>>> DUE TO BOOK - CHARGED WHEN YOU APPROVE: ' + usd(e.bookingDue) + ' <<<', 'TOTAL: ' + usd(e.total), 'Balance at completion: ' + usd(e.balanceDue));
   if (e.validUntil) lines.push('Valid until: ' + e.validUntil);
   lines.push('', estimateHasMaterials(e) ? 'Materials are included in this estimate.' : 'Labor only - you buy materials/parts unless agreed otherwise.', 'Approve in the app: ' + APP_URL);
   let content = 'BT /F1 13 Tf 50 750 Td ';
@@ -3390,7 +3394,7 @@ function workerBlockedPage(res, what) {
 }
 function cartLink(c) { return appBase() + '/cart/' + c.id; }
 function publicCart(c) {
-  return { id: c.id, status: c.status, items: c.items || [], listTotal: c.listTotal || 0, memberTotal: c.memberTotal || 0, note: c.note || '', customerName: c.customerName || '', customerPhone: c.customerPhone || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', lang: c.lang === 'es' ? 'es' : 'en', memberApplied: !!c.memberApplied, payFull: !!c.payFull, payFullEffective: cartPayFull(c), requestId: c.requestId || '', link: cartLink(c), createdAt: c.createdAt || '', paidAt: c.paidAt || null, archivedAt: c.archivedAt || null, revivedAt: c.revivedAt || null, payState: (c.payment && Number(c.payment.depositCents) > 0) ? { deposit: Number(c.payment.depositCents) / 100, balance: Number(c.payment.balanceCents) / 100, total: Number(c.payment.amountCents) / 100, balancePaid: !!c.payment.balanceAt, balanceVoid: !!(c.payment && c.payment.balanceVoid), balanceVia: (c.payment && c.payment.balanceVia) || '', adjustments: (c.payment.adjustments || []).map(a => ({ delta: a.deltaCents / 100, note: a.note || '', kind: a.kind || '', at: a.at || '' })) } : null };
+  return { id: c.id, status: c.status, items: c.items || [], listTotal: c.listTotal || 0, memberTotal: c.memberTotal || 0, note: c.note || '', customerName: c.customerName || '', customerPhone: c.customerPhone || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', lang: c.lang === 'es' ? 'es' : 'en', memberApplied: !!c.memberApplied, payFull: !!c.payFull, payFullEffective: cartPayFull(c), dueToBook: Number(c.dueToBook) || 0, documents: Array.isArray(c.documents) ? c.documents : [], requestId: c.requestId || '', link: cartLink(c), createdAt: c.createdAt || '', paidAt: c.paidAt || null, archivedAt: c.archivedAt || null, revivedAt: c.revivedAt || null, payState: (c.payment && Number(c.payment.depositCents) > 0) ? { deposit: Number(c.payment.depositCents) / 100, balance: Number(c.payment.balanceCents) / 100, total: Number(c.payment.amountCents) / 100, balancePaid: !!c.payment.balanceAt, balanceVoid: !!(c.payment && c.payment.balanceVoid), balanceVia: (c.payment && c.payment.balanceVia) || '', adjustments: (c.payment.adjustments || []).map(a => ({ delta: a.deltaCents / 100, note: a.note || '', kind: a.kind || '', at: a.at || '' })) } : null };
 }
 // ---------- v108: CART RESCUE rows (admin) ----------
 // Gabriel's rescue list: every cart still OPEN with no deposit recorded
@@ -3930,6 +3934,38 @@ function normalizeCartItems(rawItems) {
 function cartTotals(items) {
   return { listTotal: money(items.reduce((s, it) => s + it.lineTotal, 0)), memberTotal: money(items.reduce((s, it) => s + money(it.qty * it.memberUnit), 0)) };
 }
+// ---------- v131: THE cart factory (Gabriel, 2026-12-24) ----------
+// "Vamos a usar el mismo carrito que ya teníamos, nada más mejorarlo y
+// limpiar el sistema." There is exactly ONE cart system: the admin cart
+// Builder (master service menu) and the store it writes to. Every cart
+// record — Builder, worker sale, seasonal confirm, chat assistant — is
+// born through this ONE factory with the Builder's shape, totals and
+// validation, so no parallel cart format can drift back in. Channels
+// differ only in the fields they stamp (createdBy / source / extras).
+function buildCartRecord(f) {
+  const totals = cartTotals(f.items || []);
+  const c = {
+    id: linkId('CRT'), items: f.items || [], listTotal: totals.listTotal, memberTotal: totals.memberTotal,
+    note: cleanText(f.note, 500), customerName: cleanText(f.customerName, 80),
+    customerPhone: cleanText(f.customerPhone, 40), customerEmail: cleanText(f.customerEmail, 160).toLowerCase(),
+    lang: f.lang === 'es' ? 'es' : 'en', payFull: f.payFull === true,
+    dueToBook: (Number(f.dueToBook) > 0) ? money(f.dueToBook) : 0,
+    status: 'open', customer: null, memberApplied: !!f.memberApplied,
+    payPi: '', payment: null, requestId: '', paidAt: null,
+    createdBy: f.createdBy || '', source: f.source || null,
+    createdAt: new Date().toISOString()
+  };
+  if (f.extra && typeof f.extra === 'object') Object.assign(c, f.extra);
+  cartsOf().push(c);
+  return c;
+}
+// v130/v131: Gabriel's custom "Due to book" for a cart — validated
+// server-side, never trusted from the browser: strictly between $0 and
+// the cart's list total. Returns 0 (= deposit law) when absent/invalid.
+function cleanDueToBook(v, listTotal) {
+  const n = money(Number(v) || 0);
+  return (n > 0 && n < Number(listTotal || 0)) ? n : 0;
+}
 // v55: kill any live Checkout session a cart still points at and forget
 // its ids. A session carries the amount from when it was created, so
 // after an edit it must never be completable. Expiry is best-effort —
@@ -3990,6 +4026,13 @@ function depositSplit(totalCents) {
 function cartSplit(c, totalCents) {
   const t = Math.max(0, Math.round(Number(totalCents) || 0));
   if (cartPayFull(c)) return { depositCents: t, balanceCents: 0 };
+  // v130: a custom "Due to book" set in the Builder beats the deposit
+  // law (Gabriel's down-payment law: big jobs book under $1k). The same
+  // dollar amount applies to the list and member totals; the member
+  // discount still comes off labor only (it is already inside the
+  // member total this split is called with).
+  const custom = Math.round((Number(c && c.dueToBook) || 0) * 100);
+  if (custom > 0) { const d = Math.min(custom, t); return { depositCents: d, balanceCents: t - d }; }
   return depositSplit(t);
 }
 // ---------- v115: SERVICE-LEVEL payFull (Gabriel, 2026-11-22) ----------
@@ -4111,6 +4154,7 @@ function convertCartToRequest(c, payInfo) {
   const totalCents = isDeposit ? Math.round(Number(payInfo.totalCents)) : Math.round(Number(payInfo.amountCents) || 0);
   const r = { id: linkId('GHS'), customerId, customerName: cust.name || c.customerName || '', customerEmail: email, customerPhone: cust.phone || c.customerPhone || '', service: itemsTxt.slice(0, 120), description: 'Cart order ' + c.id + ' — ' + c.items.map(it => it.name + ' ×' + it.qty + ' @ ' + usd(it.unitPrice)).join('; ') + (c.note ? ' Team note: ' + c.note : ''), city: cust.city || '', address: cust.address || '', when: cust.when || '', estimateType: 'menu', membership: c.memberApplied ? 'member' : 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: '', estimate: null, soldByWorkerId: c.soldByWorkerId || null, source: c.source || null, menuOrder: { cartId: c.id, items: c.items.map(it => { const o = { serviceId: it.serviceId, name: it.name, qty: it.qty, price: it.unitPrice }; if (it.custom) { o.custom = true; o.kind = it.kind; } return o; }), totals: { list: c.listTotal, member: c.memberTotal, due: totalCents / 100 } }, photos: [], messages: [{ from: 'customer', name: cust.name || 'Customer', text: isDeposit ? 'Ordered from cart ' + c.id + ' — booking deposit paid: ' + usd(Number(payInfo.depositCents) / 100) + ' of ' + usd(totalCents / 100) + '. Balance ' + usd(Number(payInfo.balanceCents) / 100) + ' due at completion.' : 'Ordered from cart ' + c.id + ' and paid in full: ' + usd(totalCents / 100) + '.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
   db.requests.push(r);
+  createWorkOrderFromOrder(r, { title: r.service, scope: r.description, customerPrice: totalCents / 100, sourceLabel: 'Auto — paid cart ' + c.id });
   c.status = 'paid'; c.requestId = r.id; c.paidAt = new Date().toISOString();
   if (isDeposit) {
     c.payment = { pi: payInfo.pi || '', amountCents: totalCents, depositCents: Math.round(Number(payInfo.depositCents)), balanceCents: Math.round(Number(payInfo.balanceCents)), depositPi: payInfo.pi || '', depositAt: new Date().toISOString(), balancePi: '', balanceAt: null };
@@ -4869,6 +4913,131 @@ function estimateIsExpired(est) {
   if (isNaN(t)) return false;
   return Date.now() > t + 24 * 3600 * 1000;
 }
+
+// ---------- v132: ESTIMATE LIFECYCLE + AUTO WORK ORDERS (Gabriel, 2026-12-24) ----------
+// Estimates live ONE MONTH (30 days) with four weekly follow-up DRAFTS
+// (weeks 1-4); at ~1.5 months (day 45) ONE final follow-up draft
+// ("el último"); after that day the estimate leaves the ACTIVE chase and
+// sits in the database — status "Cerrado — en base de datos" — while the
+// record and the client stay in the CRM FOREVER (never auto-deleted).
+// Follow-ups are admin DRAFTS ONLY: the system never sends one; Gabriel
+// copies, sends and marks them himself (dispatcher rule). Approval (or
+// a paid cart) auto-generates the WORK ORDER with the exact approved
+// lines — nothing re-typed, nothing invented.
+const EST_VALID_DAYS = 30;
+const EST_FINAL_FOLLOWUP_DAY = 45;
+function defaultEstimateValidUntil() { return new Date(Date.now() + EST_VALID_DAYS * 24 * 3600 * 1000).toISOString().slice(0, 10); }
+function estimateFollowUpDraft(r, week, isFinal) {
+  const e = r.estimate || {};
+  const link = appBase() + '/estimate/' + r.id;
+  const name = r.customerName || 'there';
+  const svc = r.service || 'your job';
+  const city = r.city ? ' (' + r.city + ')' : '';
+  const due = '$' + Number(e.bookingDue || 0).toFixed(2);
+  const total = '$' + Number(e.total || 0).toFixed(2);
+  if (cleanLang(r.lang) === 'es') {
+    if (isFinal) return 'Hola ' + name + ', soy Gabriel de General Handyman Solutions \u2014 este es mi \u00faltimo seguimiento sobre tu estimado para ' + svc + city + '. El monto para apartar es ' + due + ': ' + link + '. Despu\u00e9s de esta semana cierro el estimado y lo saco de mi lista activa, pero tu registro se queda con nosotros \u2014 resp\u00f3ndeme cuando quieras y lo reactivamos con un estimado fresco. Gracias, Gabriel';
+    return 'Hola ' + name + ', soy Gabriel de General Handyman Solutions \u2014 te sigo el estimado para ' + svc + city + '. Tu total es ' + total + ' y el monto para apartar es ' + due + '. Puedes revisarlo y aprobarlo aqu\u00ed: ' + link + (e.validUntil ? ' \u2014 v\u00e1lido hasta el ' + e.validUntil : '') + '. Si tienes preguntas, resp\u00f3ndeme por aqu\u00ed. Gracias, Gabriel';
+  }
+  if (isFinal) return 'Hi ' + name + ', this is Gabriel with General Handyman Solutions \u2014 this is my last follow-up on your estimate for ' + svc + city + '. The amount due to book is ' + due + ': ' + link + '. After this week I will close the estimate and take it off my active list, but your record stays with us \u2014 reply any time and we will reactivate it with a fresh estimate. Thank you, Gabriel';
+  return 'Hi ' + name + ', this is Gabriel with General Handyman Solutions \u2014 following up on your estimate for ' + svc + city + '. Your total is ' + total + ' and the amount due to book is ' + due + '. You can review and approve it here: ' + link + (e.validUntil ? ' \u2014 valid until ' + e.validUntil : '') + '. If you have any questions, just reply to this message. Thank you, Gabriel';
+}
+function buildEstimateFollowUps(r) {
+  const e = r.estimate; if (!e) return [];
+  const base = Date.parse(e.followUpBaseAt || e.sentAt || new Date().toISOString());
+  const items = [1, 2, 3, 4].map(w => ({ week: w, kind: 'weekly', dueAt: new Date(base + w * 7 * 24 * 3600 * 1000).toISOString(), status: 'draft', sentAt: null, draft: estimateFollowUpDraft(r, w, false) }));
+  items.push({ week: 6, kind: 'final', dueAt: new Date(base + EST_FINAL_FOLLOWUP_DAY * 24 * 3600 * 1000).toISOString(), status: 'draft', sentAt: null, draft: estimateFollowUpDraft(r, 6, true) });
+  return items;
+}
+function armEstimateFollowUps(r) {
+  const e = r.estimate; if (!e || !e.sentAt) return;
+  e.followUpBaseAt = e.sentAt;
+  e.lifecycle = 'active'; e.closedDbAt = null;
+  e.followUps = buildEstimateFollowUps(r);
+}
+function cancelEstimateFollowUps(r) {
+  const e = r.estimate; if (!e || !Array.isArray(e.followUps)) return;
+  e.followUps.forEach(f => { if (f.status === 'draft') f.status = 'cancelled'; });
+}
+function refreshEstimateLifecycle(r) {
+  const e = r.estimate; if (!e || !Array.isArray(e.followUps) || !e.followUps.length) return false;
+  if (e.lifecycle === 'closed-db') return false;
+  if (['Approved', 'Declined', 'Closed', 'Cancelled'].includes(r.status)) return false;
+  const fin = e.followUps.find(f => f.kind === 'final');
+  if (fin && Date.now() > Date.parse(fin.dueAt)) {
+    e.lifecycle = 'closed-db'; e.closedDbAt = new Date().toISOString();
+    e.followUps.forEach(f => { if (f.status === 'draft') f.status = 'cancelled'; });
+    audit(null, 'estimate.closed_db', r.id, 'follow-up lifecycle finished (day ' + EST_FINAL_FOLLOWUP_DAY + ' passed) \u2014 Cerrado, en base de datos; the record and the client stay in the CRM');
+    return true;
+  }
+  return false;
+}
+function approvedEstimateScope(r) {
+  const e = r.estimate || {};
+  const lines = (e.items || []).map(it => '\u2022 ' + it.description + ' \u00d7 ' + (it.qty || 1) + ' \u2014 $' + Number(it.lineTotal != null ? it.lineTotal : (Number(it.qty) || 1) * (Number(it.unitPrice) || 0)).toFixed(2)).join('\n');
+  return (((r.description || '') + '\nApproved estimate ' + r.id + ' \u2014 total $' + Number(e.total || 0).toFixed(2) + ' (due to book $' + Number(e.bookingDue || 0).toFixed(2) + ' \u00b7 balance $' + Number(e.balanceDue || 0).toFixed(2) + '):\n' + lines).trim());
+}
+// The ONE auto-WO factory: an approved estimate or a paid cart becomes
+// a work order in db.workOrders (the same store the v125 admin/dispatch
+// panels run on). Idempotent per request: one WO per approved order.
+// SUB-BRIEF: the WO carries name/address/scope ONLY \u2014 never the
+// client's phone, email or any billing identifier.
+function createWorkOrderFromOrder(r, opts) {
+  opts = opts || {};
+  if (!Array.isArray(db.workOrders)) db.workOrders = [];
+  const existing = db.workOrders.find(w => w.linkedRequestId === r.id);
+  if (existing) { if (r.workOrderId !== existing.id) r.workOrderId = existing.id; return existing; }
+  const now = new Date().toISOString();
+  const wo = { id: id('WO'), title: cleanText(opts.title || r.service || 'Work order', 160), scope: cleanText(opts.scope || r.description || '', 2000), name: r.customerName || '', sourceKind: 'manual', sourceLabel: cleanText(opts.sourceLabel || ('Auto \u2014 approved order ' + r.id), 80), city: r.city || '', address: r.address || '', onsiteContact: '', instructions: 'Take BEFORE and AFTER photos of the work and report back to Gabriel (the Team) when done.', dueDate: '', status: 'nueva', dispatcherId: '', linkedRequestId: r.id, linkedJobId: '', paymentType: 'app', customerPrice: Number(opts.customerPrice) > 0 ? money(opts.customerPrice) : null, offeredBy: null, attachment: null, threadDispatcherId: '', createdBy: 'system', createdByName: 'System \u2014 approval', createdByRole: 'admin', lat: null, lng: null, autoFromApproval: true, history: [{ status: 'nueva', by: 'system', byName: 'System \u2014 approval', at: now }], createdAt: now, updatedAt: now };
+  db.workOrders.push(wo);
+  r.workOrderId = wo.id;
+  audit(null, 'workorder.auto_create', wo.id, 'auto-generated from ' + (opts.sourceLabel || ('order ' + r.id)) + ' \u2014 client, address, scope and amounts copied exactly, nothing re-typed');
+  return wo;
+}
+function onEstimateApproved(r) {
+  const e = r.estimate; if (!e) return;
+  if (e.lifecycle === 'closed-db') { e.lifecycle = 'active'; e.closedDbAt = null; audit(null, 'estimate.reactivate', r.id, 'the client approved a closed-db estimate \u2014 reactivated from the database'); }
+  cancelEstimateFollowUps(r);
+  createWorkOrderFromOrder(r, { title: r.service || 'Work order', scope: approvedEstimateScope(r), customerPrice: Number(e.total) || null, sourceLabel: 'Auto \u2014 approved estimate ' + r.id });
+}
+// Builder "descripci\u00f3n" parser: drafts a cart from pasted free text
+// (a client message or a vendor order). Prices come ONLY from menu
+// matches (SERVER_MENU) or a $ amount stated in the text; anything
+// unclear is FLAGGED for Gabriel \u2014 never guessed. This NEVER saves
+// anything: the draft is created only when Gabriel taps create.
+function parseDescriptionDraft(text) {
+  const t = String(text || '');
+  const low = ' ' + t.toLowerCase().replace(/\s+/g, ' ') + ' ';
+  const flags = [];
+  const grab = (re) => { const m = t.match(re); return m ? m[1].trim() : ''; };
+  const email = (t.match(/[\w.+-]+@[\w-]+\.[\w.]+/) || [''])[0];
+  const phone = (t.match(/(\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4})/) || ['', ''])[1] || '';
+  const name = grab(/(?:name|nombre|client|customer|cliente)\s*[:\-]\s*([A-Za-z\u00c1\u00c9\u00cd\u00d3\u00da\u00d1\u00e1\u00e9\u00ed\u00f3\u00fa\u00f1' ]{2,60})/i);
+  const address = grab(/(\d{1,6}\s+[A-Za-z0-9\u00c1\u00c9\u00cd\u00d3\u00da\u00d1\u00e1\u00e9\u00ed\u00f3\u00fa\u00f1'.\s]{2,60}?\b(?:st|street|ave|avenue|blvd|dr|drive|rd|road|ln|lane|ct|court|way|cir|circle|hwy|pl|place)\b\.?)/i);
+  const zip = (t.match(/\b\d{5}\b/) || [''])[0];
+  const cityKnown = ['Fairfield', 'Suisun City', 'Vacaville', 'Vallejo', 'Benicia', 'Dixon', 'Napa', 'Oakland', 'San Francisco', 'Sacramento', 'Concord', 'Stockton', 'Lakeport', 'San Rafael', 'Santa Rosa', 'Pittsburg', 'Antioch'];
+  const city = cityKnown.find(cn => low.includes(' ' + cn.toLowerCase() + ' ') || low.includes(' ' + cn.toLowerCase() + ',')) || '';
+  const amounts = [...t.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/g)].map(m => Number(m[1].replace(/,/g, ''))).filter(x => x > 0);
+  const GENERIC = ['install', 'replacement', 'repair', 'service', 'swap', 'cleaning', 'large', 'small', 'medium'];
+  const items = [];
+  for (const sid of Object.keys(SERVER_MENU)) {
+    const words = sid.split('-').filter(w => w.length >= 4 && !GENERIC.includes(w));
+    if (!words.length) continue;
+    const hit = words.some(w => low.includes(' ' + w + ' ') || low.includes(' ' + w + ',') || low.includes(' ' + w + '.'));
+    if (!hit) continue;
+    items.push({ serviceId: sid, name: sid.replace(/-/g, ' '), qty: 1, unitPrice: SERVER_MENU[sid].p, priceFrom: 'menu' });
+  }
+  const finalItems = items.slice(0, 8);
+  if (amounts.length === 1 && finalItems.length === 1) { finalItems[0].unitPrice = amounts[0]; finalItems[0].priceFrom = 'text'; }
+  else if (amounts.length && finalItems.length !== 1) flags.push('Found $ amounts in the text (' + amounts.map(a => '$' + a).join(', ') + ') but could not tie them to a single service \u2014 prices shown are MENU prices; check before creating.');
+  if (!finalItems.length) flags.push('No service from the menu matched the text \u2014 add the lines by hand in the Builder.');
+  finalItems.forEach(it => { if (it.priceFrom === 'menu') flags.push('Price for "' + it.name + '" is the MENU price ($' + it.unitPrice + ') \u2014 the text did not state a price for it.'); });
+  if (!name) flags.push('No customer name found in the text.');
+  if (!address) flags.push('No street address found in the text.');
+  if (!city) flags.push('No known city found in the text.');
+  if (!phone && !email) flags.push('No phone or email found in the text.');
+  return { customerName: name, customerPhone: phone, customerEmail: email, address, city, zip, items: finalItems, note: 'Draft from pasted description \u2014 review every line before creating.', flags };
+}
 function estimateHasMaterials(est) { return !!est && (Number(est.materialSubtotal) || 0) > 0; }
 function normalizeEstimate(input, request) {
   const raw = input && typeof input === 'object' ? input : {};
@@ -4946,19 +5115,109 @@ function normalizeInvoice(input) {
   return { items, subtotal, discount, total };
 }
 function invoicePayLink(inv) { return appBase() + '/invoice/' + inv.id; }
+// ---------- v131: invoice payment modes (Gabriel, 2026-12-24) ----------
+// ONE invoice system, three payment modes, chosen per invoice:
+//   'document' — Modo A, SOLO DOCUMENTO: the public page and the PDF are
+//     a branded document ONLY. No payment button, no payment link, no
+//     Stripe — payment happens outside and the Team marks it paid.
+//   'paypal'   — Modo B, COBRO INMEDIATO PAYPAL: the ONLY payment action
+//     anywhere on the invoice is its own PayPal link (manual link field,
+//     or the PayPal API invoice created from this record).
+//   'stripe'   — the classic system checkout (every pre-v131 invoice).
+// A record with no payMode is a legacy invoice and reads as 'stripe', so
+// nothing already sent changes behavior. Vendor/B2B invoices are born
+// 'document' (Gabriel's rule) and NEVER carry the HomeCare/member promo.
+const INVOICE_PAY_MODES = ['document', 'paypal', 'stripe'];
+function invoicePayMode(inv) {
+  const m = inv && inv.payMode;
+  return INVOICE_PAY_MODES.includes(m) ? m : 'stripe';
+}
+function cleanPaypalLink(v) {
+  const s = cleanText(v, 500);
+  if (!s) return '';
+  return /^https:\/\//i.test(s) ? s : '';
+}
+// The exact PayPal registry mirror (Gabriel: "todo exacto") — the fields
+// the system stores FROM PayPal, never typed by hand when the API syncs.
 function publicInvoice(inv) {
-  return { id: inv.id, customerName: inv.customerName || '', customerEmail: inv.customerEmail || '', emailInvalid: !!inv.emailInvalid, customerPhone: inv.customerPhone || '', jobId: inv.jobId || '', requestId: inv.requestId || '', items: inv.items || [], subtotal: inv.subtotal || 0, discount: inv.discount || 0, total: inv.total || 0, status: inv.status || 'draft', notes: inv.notes || '', dueDate: inv.dueDate || '', payLink: invoicePayLink(inv), createdAt: inv.createdAt || '', updatedAt: inv.updatedAt || null, sentAt: inv.sentAt || null, paidAt: inv.paidAt || null, paidMethod: inv.paidMethod || '', paidAmount: inv.paidAmount || 0, tip: inv.tip || 0, remindedAt: inv.remindedAt || null, reminderCount: inv.reminderCount || 0, preferredDate: inv.preferredDate || '', preferredTime: inv.preferredTime || '', scheduleNotes: inv.scheduleNotes || '', scheduleRequestedAt: inv.scheduleRequestedAt || null, confirmedDate: inv.confirmedDate || '', confirmedTime: inv.confirmedTime || '' };
+  return { id: inv.id, customerName: inv.customerName || '', customerEmail: inv.customerEmail || '', emailInvalid: !!inv.emailInvalid, customerPhone: inv.customerPhone || '', jobId: inv.jobId || '', requestId: inv.requestId || '', cartId: inv.cartId || '', items: inv.items || [], subtotal: inv.subtotal || 0, discount: inv.discount || 0, total: inv.total || 0, status: inv.status || 'draft', notes: inv.notes || '', dueDate: inv.dueDate || '', payLink: invoicePayLink(inv), payMode: invoicePayMode(inv), docKind: inv.docKind === 'view' ? 'view' : 'invoice', vendor: !!inv.vendor, paypalLink: inv.paypalLink || '', paypalInvoiceId: inv.paypalInvoiceId || '', paypalNumber: inv.paypalNumber || '', paypalStatus: inv.paypalStatus || '', paypalAmount: (inv.paypalAmount === null || inv.paypalAmount === undefined) ? null : inv.paypalAmount, paypalRecipientEmail: inv.paypalRecipientEmail || '', paypalSyncedAt: inv.paypalSyncedAt || null, createdAt: inv.createdAt || '', updatedAt: inv.updatedAt || null, sentAt: inv.sentAt || null, paidAt: inv.paidAt || null, paidMethod: inv.paidMethod || '', paidAmount: inv.paidAmount || 0, tip: inv.tip || 0, remindedAt: inv.remindedAt || null, reminderCount: inv.reminderCount || 0, preferredDate: inv.preferredDate || '', preferredTime: inv.preferredTime || '', scheduleNotes: inv.scheduleNotes || '', scheduleRequestedAt: inv.scheduleRequestedAt || null, confirmedDate: inv.confirmedDate || '', confirmedTime: inv.confirmedTime || '' };
+}
+// v131: THE invoice factory — every invoice record is born here (admin
+// builder, cart documents, estimate approvals) so there is exactly one
+// creation path and one record shape. Callers pass normalized totals.
+function createInvoiceRecord(f) {
+  const inv = {
+    id: linkId('INV'), customerName: f.customerName || '', customerEmail: (f.customerEmail || '').toLowerCase(),
+    customerPhone: f.customerPhone || '', customerId: f.customerId || '',
+    jobId: f.jobId || '', requestId: f.requestId || '', cartId: f.cartId || '',
+    items: f.items || [], subtotal: f.subtotal || 0, discount: f.discount || 0, total: f.total || 0,
+    status: f.status || 'draft', notes: f.notes || '', dueDate: f.dueDate || '',
+    payMode: INVOICE_PAY_MODES.includes(f.payMode) ? f.payMode : 'stripe',
+    docKind: f.docKind === 'view' ? 'view' : 'invoice', vendor: !!f.vendor,
+    paypalLink: cleanPaypalLink(f.paypalLink || ''), paypalInvoiceId: '', paypalNumber: '', paypalStatus: '', paypalAmount: null, paypalRecipientEmail: '', paypalSyncedAt: null,
+    createdAt: new Date().toISOString(), sentAt: f.sentAt || null, paidAt: null, paidMethod: '', paidAmount: 0, stripeSessionId: ''
+  };
+  if (!inv.customerId && inv.customerEmail) { const c = db.users.find(u => u.role === 'customer' && u.email === inv.customerEmail); if (c) inv.customerId = c.id; }
+  if (!Array.isArray(db.invoices)) db.invoices = [];
+  db.invoices.push(inv);
+  return inv;
+}
+// v131: settle an invoice as PAID from the PayPal rail (API sync or
+// webhook). Mirrors the manual mark-paid side effects (admin notice,
+// customer notice, captain accrual, invoice_paid automation) so money
+// is recorded the same way no matter which rail brought it in.
+function settleInvoicePaidFromPayPal(inv, source) {
+  if (!inv || inv.status === 'paid') return false;
+  inv.status = 'paid'; inv.paidAt = new Date().toISOString();
+  inv.paidMethod = 'paypal'; inv.paidAmount = inv.total; inv.paypalStatus = 'PAID';
+  notifyAdmins('payment', 'Invoice ' + inv.id + ' PAID via PayPal (' + usd(inv.total) + ') — recorded from ' + source + '.');
+  const cust = inv.customerId && db.users.find(x => x.id === inv.customerId);
+  if (cust) notify(cust.id, 'payment', 'Your invoice ' + inv.id + ' ($' + Number(inv.total).toFixed(2) + ') was paid via PayPal. Thank you!', '/invoice/' + inv.id);
+  audit(null, 'invoice.paypal_paid', inv.id, usd(inv.total) + ' · ' + source);
+  const paidJob = (inv.jobId && db.jobs.find(x => x.id === inv.jobId)) || (inv.requestId && db.jobs.find(x => x.requestId === inv.requestId));
+  if (paidJob) { accrueCaptainOverride(paidJob); jobTimelineMarkPaid(paidJob); }
+  fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
+  return true;
+}
+// v131: copy a PayPal API read into the registry fields, verbatim.
+function applyPaypalRegistry(inv, reg) {
+  if (reg.paypalInvoiceId) inv.paypalInvoiceId = reg.paypalInvoiceId;
+  if (reg.paypalNumber) inv.paypalNumber = reg.paypalNumber;
+  if (reg.paypalStatus) inv.paypalStatus = reg.paypalStatus;
+  if (reg.paypalLink) inv.paypalLink = reg.paypalLink;
+  if (reg.paypalAmount !== null && reg.paypalAmount !== undefined) inv.paypalAmount = reg.paypalAmount;
+  if (reg.paypalRecipientEmail) inv.paypalRecipientEmail = reg.paypalRecipientEmail;
+  inv.paypalSyncedAt = new Date().toISOString();
 }
 // v80.19 IDIOMA: invoice emails resolve their language from the
 // customer's account (matched by the invoice email); no account or no
 // preference -> English, exactly as before.
 const INV_MAIL = {
   en: { hi: 'Hi', hereIs: 'here is your invoice', from: 'from General Handyman Solutions.', desc: 'Description', qty: 'Qty', each: 'Each', line: 'Line', subtotal: 'Subtotal', discount: 'Discount', totalDue: 'Total due', dueDate: 'Due date', payNow: 'Pay', nowWord: 'now', orOpen: 'Or open this link to pay securely online:', title: 'Your invoice from General Handyman Solutions', footerQ: 'Questions about this invoice? Text or call (707) 862-3773. Thank you for your business!', customer: 'Customer', totalDueCap: 'TOTAL DUE', payLine: 'Pay securely online: ', questions: 'Questions? Text/call (707) 862-3773.',
-    rIntro1: 'This is a friendly reminder that invoice', rIntro2: 'is still unpaid', rDueWord: 'due', rDisregard: 'If you already paid, please disregard this message \u2014 and thank you!', rTitlePre: 'Payment reminder \u2014 invoice ', rStill: ' still unpaid', rHeadCap: 'PAYMENT REMINDER', rFor: 'for', rIsStill: 'is still unpaid.', rSettle: 'Please settle this at your earliest convenience so we can close out your job. If something looks wrong on the invoice, just reply to this email and we will make it right.', rAlready: 'Already paid? Please disregard this message.' },
+    rIntro1: 'This is a friendly reminder that invoice', rIntro2: 'is still unpaid', rDueWord: 'due', rDisregard: 'If you already paid, please disregard this message \u2014 and thank you!', rTitlePre: 'Payment reminder \u2014 invoice ', rStill: ' still unpaid', rHeadCap: 'PAYMENT REMINDER', rFor: 'for', rIsStill: 'is still unpaid.', rSettle: 'Please settle this at your earliest convenience so we can close out your job. If something looks wrong on the invoice, just reply to this email and we will make it right.', rAlready: 'Already paid? Please disregard this message.', viewOnline: 'View this invoice online:', payPaypal: 'Pay with PayPal' },
   es: { hi: 'Hola', hereIs: 'aqu\u00ed est\u00e1 tu factura', from: 'de General Handyman Solutions.', desc: 'Descripci\u00f3n', qty: 'Cant.', each: 'Cada uno', line: 'L\u00ednea', subtotal: 'Subtotal', discount: 'Descuento', totalDue: 'Total a pagar', dueDate: 'Fecha de vencimiento', payNow: 'Pagar', nowWord: 'ahora', orOpen: 'O abre este link para pagar en l\u00ednea de forma segura:', title: 'Tu factura de General Handyman Solutions', footerQ: '\u00bfPreguntas sobre esta factura? Texto o llamada (707) 862-3773. \u00a1Gracias por tu negocio!', customer: 'Cliente', totalDueCap: 'TOTAL A PAGAR', payLine: 'Paga en l\u00ednea de forma segura: ', questions: '\u00bfPreguntas? Texto/llamada (707) 862-3773.',
-    rIntro1: 'Este es un recordatorio amable de que la factura', rIntro2: 'sigue sin pagar', rDueWord: 'venc\u00eda', rDisregard: 'Si ya pagaste, ignora este mensaje \u2014 \u00a1y gracias!', rTitlePre: 'Recordatorio de pago \u2014 factura ', rStill: ' sigue sin pagar', rHeadCap: 'RECORDATORIO DE PAGO', rFor: 'por', rIsStill: 'sigue sin pagar.', rSettle: 'Por favor paga cuando puedas para cerrar tu trabajo. Si algo se ve mal en la factura, responde a este correo y lo arreglamos.', rAlready: '\u00bfYa pagaste? Ignora este mensaje.' }
+    rIntro1: 'Este es un recordatorio amable de que la factura', rIntro2: 'sigue sin pagar', rDueWord: 'venc\u00eda', rDisregard: 'Si ya pagaste, ignora este mensaje \u2014 \u00a1y gracias!', rTitlePre: 'Recordatorio de pago \u2014 factura ', rStill: ' sigue sin pagar', rHeadCap: 'RECORDATORIO DE PAGO', rFor: 'por', rIsStill: 'sigue sin pagar.', rSettle: 'Por favor paga cuando puedas para cerrar tu trabajo. Si algo se ve mal en la factura, responde a este correo y lo arreglamos.', rAlready: '\u00bfYa pagaste? Ignora este mensaje.', viewOnline: 'Ve esta factura en línea:', payPaypal: 'Pagar con PayPal' }
 };
 function invoiceMailLang(inv) { const em = String((inv && inv.customerEmail) || '').toLowerCase(); if (!em) return 'en'; const u = db.users.find(x => (x.email || '').toLowerCase() === em); return userLangOf(u) || 'en'; }
+// v131: the email's payment call-to-action follows the invoice mode —
+// document/view invoices carry NO pay button (view link only), PayPal
+// invoices carry ONLY their own PayPal link, Stripe invoices keep the
+// classic button to the system checkout page.
+function invoicePayCtaHtml(inv, T) {
+  const view = '<p style="color:#666;font-size:13px">' + T.viewOnline + '<br><a href="' + invoicePayLink(inv) + '">' + escMail(invoicePayLink(inv)) + '</a></p>';
+  if (inv.docKind === 'view' || invoicePayMode(inv) === 'document') return view;
+  if (invoicePayMode(inv) === 'paypal') {
+    if (!inv.paypalLink) return view;
+    return '<p><a href="' + escMail(inv.paypalLink) + '" style="background:#0070ba;color:#fff;padding:12px 18px;text-decoration:none;font-weight:bold;display:inline-block">' + T.payPaypal + ' ' + usd(inv.total) + '</a></p>' + view;
+  }
+  return '<p><a href="' + invoicePayLink(inv) + '" style="background:#d92323;color:#fff;padding:12px 18px;text-decoration:none;font-weight:bold;display:inline-block">' + T.payNow + ' ' + usd(inv.total) + ' ' + T.nowWord + '</a></p>'
+    + '<p style="color:#666;font-size:13px">' + T.orOpen + '<br>' + escMail(invoicePayLink(inv)) + '</p>';
+}
+function invoicePayCtaText(inv, T) {
+  if (inv.docKind === 'view' || invoicePayMode(inv) === 'document') return [T.viewOnline + ' ' + invoicePayLink(inv)];
+  if (invoicePayMode(inv) === 'paypal') return inv.paypalLink ? [T.payLine + inv.paypalLink, T.viewOnline + ' ' + invoicePayLink(inv)] : [T.viewOnline + ' ' + invoicePayLink(inv)];
+  return [T.payLine + invoicePayLink(inv)];
+}
 function invoiceRowsHtml(inv, T) {
   let rows = '';
   (inv.items || []).forEach(it => { rows += '<tr><td style="padding:6px 8px;border-bottom:1px solid #eee">' + escMail(it.description) + '</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:center">' + escMail(it.qty) + '</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">' + usd(it.unitPrice) + '</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right">' + usd(it.lineTotal) + '</td></tr>'; });
@@ -4974,8 +5233,7 @@ function invoiceEmailHtml(inv, lang) {
     + '<p style="font-size:18px">' + T.totalDue + ': <b>' + usd(inv.total) + '</b></p>'
     + (inv.dueDate ? '<p>' + T.dueDate + ': <b>' + escMail(inv.dueDate) + '</b></p>' : '')
     + (inv.notes ? '<p>' + escMail(inv.notes) + '</p>' : '')
-    + '<p><a href="' + invoicePayLink(inv) + '" style="background:#d92323;color:#fff;padding:12px 18px;text-decoration:none;font-weight:bold;display:inline-block">' + T.payNow + ' ' + usd(inv.total) + ' ' + T.nowWord + '</a></p>'
-    + '<p style="color:#666;font-size:13px">' + T.orOpen + '<br>' + escMail(invoicePayLink(inv)) + '</p>';
+    + invoicePayCtaHtml(inv, T);
   return mailShell(T.title, inner, T.footerQ, L);
 }
 function invoiceEmailText(inv, lang) {
@@ -4987,7 +5245,7 @@ function invoiceEmailText(inv, lang) {
   lines.push(T.totalDueCap + ': ' + usd(inv.total));
   if (inv.dueDate) lines.push(T.dueDate + ': ' + inv.dueDate);
   if (inv.notes) lines.push('', inv.notes);
-  lines.push('', T.payLine + invoicePayLink(inv), T.questions);
+  lines.push('', ...invoicePayCtaText(inv, T), T.questions);
   return lines.join('\n');
 }
 // Manual payment reminder email (added 2026-10-12): polite but firm. Only sent
@@ -5001,8 +5259,7 @@ function invoiceReminderEmailHtml(inv, lang) {
     + '<p>' + T.subtotal + ': <b>' + usd(inv.subtotal) + '</b></p>'
     + (inv.discount > 0 ? '<p>' + T.discount + ': <b>-' + usd(inv.discount) + '</b></p>' : '')
     + '<p style="font-size:18px">' + T.totalDue + ': <b>' + usd(inv.total) + '</b></p>'
-    + '<p><a href="' + invoicePayLink(inv) + '" style="background:#d92323;color:#fff;padding:12px 18px;text-decoration:none;font-weight:bold;display:inline-block">' + T.payNow + ' ' + usd(inv.total) + ' ' + T.nowWord + '</a></p>'
-    + '<p style="color:#666;font-size:13px">' + T.orOpen + '<br>' + escMail(invoicePayLink(inv)) + '</p>'
+    + invoicePayCtaHtml(inv, T)
     + '<p>' + T.rSettle + '</p>';
   return mailShell(T.rTitlePre + inv.id + ' (' + usd(inv.total) + ')' + T.rStill, inner, T.footerQ, L);
 }
@@ -5012,7 +5269,7 @@ function invoiceReminderEmailText(inv, lang) {
   (inv.items || []).forEach(it => { lines.push('- ' + it.description + ' x' + it.qty + ' @ ' + usd(it.unitPrice) + ' = ' + usd(it.lineTotal)); });
   lines.push('', T.totalDueCap + ': ' + usd(inv.total));
   if (inv.dueDate) lines.push(T.dueDate + ': ' + inv.dueDate);
-  lines.push('', T.payLine + invoicePayLink(inv), T.rAlready + ' ' + T.questions);
+  lines.push('', ...invoicePayCtaText(inv, T), T.rAlready + ' ' + T.questions);
   return lines.join('\n');
 }
 // v80.21 CHECKOUT UNO: the invoice page joins the IDIOMA rule — ONE
@@ -5037,7 +5294,9 @@ function invoicePageHtml(inv, langOverride, notice) {
       schedDate: 'Preferred date', schedTime: 'Time window', optMorning: 'Morning (8am–12pm)', optAfternoon: 'Afternoon (12pm–5pm)', optEvening: 'Evening (5pm–8pm)',
       schedNotes: 'Notes', schedNotesPh: 'Gate code, parking, anything we should know…', schedBtn: 'Request this time',
       schedPickDate: 'Pick a preferred date first.', schedSending: 'Sending…',
-      questions: 'Questions? Text or call (707) 862-3773.'
+      questions: 'Questions? Text or call (707) 862-3773.',
+      titleDoc: 'Document', viewOnly: 'View only', viewOnlyNote: 'This is a view-only document — no payment is due on this page.', docOnlyNote: 'Document only — no payment is collected on this page.',
+      payWithPaypal: 'Pay {amt} with PayPal', paypalPending: 'The Team will send your PayPal payment link for this invoice shortly.'
     },
     es: {
       titleInv: 'Factura', billedTo: 'Facturado a', due: 'Vence', thDesc: 'Descripción', thQty: 'Cant.', thEach: 'Precio', thLine: 'Importe',
@@ -5053,7 +5312,9 @@ function invoicePageHtml(inv, langOverride, notice) {
       schedDate: 'Fecha preferida', schedTime: 'Horario', optMorning: 'Mañana (8am–12pm)', optAfternoon: 'Tarde (12pm–5pm)', optEvening: 'Noche (5pm–8pm)',
       schedNotes: 'Notas', schedNotesPh: 'Código de la puerta, estacionamiento, lo que debamos saber…', schedBtn: 'Pedir este horario',
       schedPickDate: 'Elige primero una fecha preferida.', schedSending: 'Enviando…',
-      questions: '¿Preguntas? Manda un texto o llama al (707) 862-3773.'
+      questions: '¿Preguntas? Manda un texto o llama al (707) 862-3773.',
+      titleDoc: 'Documento', viewOnly: 'Solo vista', viewOnlyNote: 'Este es un documento de solo vista — no hay pago en esta página.', docOnlyNote: 'Solo documento — en esta página no se cobra ningún pago.',
+      payWithPaypal: 'Pagar {amt} con PayPal', paypalPending: 'El Equipo te enviará en breve el link de pago de PayPal de esta factura.'
     }
   };
   const initLang = (langOverride === 'es' || langOverride === 'en') ? langOverride : invoiceMailLang(inv);
@@ -5064,12 +5325,16 @@ function invoicePageHtml(inv, langOverride, notice) {
   // Customer-facing status (added 2026-10-19): the client never sees internal
   // workflow states — draft/sent both read as "Unpaid" on the public link.
   const displayStatus = (pub.status === 'draft' || pub.status === 'sent') ? 'unpaid' : pub.status;
-  const statusLabel = { unpaid: S.statusUnpaid, paid: S.statusPaid, overdue: S.statusOverdue, cancelled: S.statusCancelled }[displayStatus] || displayStatus;
-  const badge = { unpaid: ['#2a0d10', '#ff9aa2'], paid: ['#0b2013', '#2fbf71'], overdue: ['#2a0d10', '#ff9aa2'], cancelled: ['#26262a', '#a49d93'] }[displayStatus] || ['#26262a', '#a49d93'];
+  // v131: a view-only document wears its own badge and NEVER gets a
+  // payment or scheduling action — it is a document to look at, period.
+  const isViewDoc = pub.docKind === 'view';
+  const statusLabel = isViewDoc ? S.viewOnly : ({ unpaid: S.statusUnpaid, paid: S.statusPaid, overdue: S.statusOverdue, cancelled: S.statusCancelled }[displayStatus] || displayStatus);
+  const badge = isViewDoc ? ['#26262a', '#a49d93'] : ({ unpaid: ['#2a0d10', '#ff9aa2'], paid: ['#0b2013', '#2fbf71'], overdue: ['#2a0d10', '#ff9aa2'], cancelled: ['#26262a', '#a49d93'] }[displayStatus] || ['#26262a', '#a49d93']);
   const payable = ['draft', 'sent', 'overdue'].includes(pub.status);
+  const payMode = pub.payMode;
   const tipTotalCents = Math.round(pub.total * 100);
   const tipBtnStyle = 'padding:10px 16px;border:1px solid #33333b;border-radius:999px;background:#1b1b1f;color:#e8e8ea;font-weight:700;cursor:pointer;font-size:14px';
-  const payBlock = payable
+  const stripePayBlock = payable
     ? '<div style="margin:14px 0;padding:14px;border:1px solid #2a2a31;border-radius:12px;background:#101013">'
     + '<p style="margin:0 0 10px;font-weight:700">' + S.tipH + ' <span style="font-weight:400;color:#a49d93;font-size:13px">' + S.tipOpt + '</span></p>'
     + '<div id="tipBtns" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">'
@@ -5098,11 +5363,23 @@ function invoicePageHtml(inv, langOverride, notice) {
     + 'document.querySelector(\".tipBtn\").click();'
     + 'document.getElementById(\"payBtn\").onclick=async()=>{var m=document.getElementById(\"payMsg\");m.textContent=OPENING;try{var r=await fetch(\"/api/invoices/' + pub.id + '/pay\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({tipCents:tipCents,lang:' + jsonScript(initLang) + '})});var d=await r.json();if(!r.ok)throw new Error(d.error||FAILED);location.href=d.url;}catch(e){m.textContent=e.message;}};</scr' + 'ipt>'
     : (pub.status === 'paid' ? '<p style="background:#0b2013;border:1px solid #1d5c38;border-radius:10px;padding:12px">' + S.paidFull + '</p>' : '<p style="color:#a49d93">' + fillS(S.isStatus, { s: String(statusLabel).toLowerCase() }) + '</p>');
+  // v131: the mode decides what (if anything) can be paid on this page.
+  // document → nothing (status line only). paypal → ONLY this invoice's
+  // own PayPal link. stripe → the classic block above. A paid invoice
+  // always shows the paid confirmation, whatever its mode.
+  let payBlock;
+  if (pub.status === 'paid') payBlock = stripePayBlock;
+  else if (isViewDoc) payBlock = '<p style="color:#a49d93">' + S.viewOnlyNote + '</p>';
+  else if (payMode === 'document') payBlock = '<p style="color:#a49d93">' + fillS(S.isStatus, { s: String(statusLabel).toLowerCase() }) + '</p><p style="color:#a49d93;font-weight:700">' + S.docOnlyNote + '</p>';
+  else if (payMode === 'paypal') payBlock = payable && pub.paypalLink
+    ? '<a href="' + escMail(pub.paypalLink) + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#0070ba;color:#fff;border:0;border-radius:999px;padding:14px 28px;font-weight:700;font-size:16px;text-decoration:none">' + fillS(S.payWithPaypal, { amt: usd(pub.total) }) + '</a>'
+    : '<p style="color:#a49d93">' + S.paypalPending + '</p>';
+  else payBlock = stripePayBlock;
   // Scheduling request (added 2026-10-12): shown on the paid confirmation.
   // This is a REQUEST, not a booking — Gabriel confirms the final schedule
   // himself from the admin panel.
   let schedBlock = '';
-  if (pub.status === 'paid') {
+  if (pub.status === 'paid' && !isViewDoc) {
     if (pub.scheduleRequestedAt) {
       schedBlock = '<div style="background:#101013;border:1px solid #2a2a31;border-radius:10px;padding:14px;margin-top:14px"><h3 style="margin-top:0">' + S.schedReceivedH + '</h3>'
         + '<p>' + S.schedPreferred + ' <b>' + escMail(pub.preferredDate || '—') + '</b> • <b>' + escMail(pub.preferredTime || '—') + '</b></p>'
@@ -5125,13 +5402,14 @@ function invoicePageHtml(inv, langOverride, notice) {
   const noticeHtml = notice === 'cancelled'
     ? '<div style="background:#221a05;border:1px solid #6b5518;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:14.5px">' + S.cancelledNote + '</div>'
     : '';
-  return '<!doctype html><html lang="' + initLang + '"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + S.titleInv + ' ' + escMail(pub.id) + ' — General Handyman Solutions</title>'
+  const docTitle = isViewDoc ? S.titleDoc : S.titleInv;
+  return '<!doctype html><html lang="' + initLang + '"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + docTitle + ' ' + escMail(pub.id) + ' — General Handyman Solutions</title>'
     + '<style>html,body{background:#0a0a0c}</style><body style="font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#e8e8ea;background:#0a0a0c">'
     + '<div style="background:#0b0b0b;color:#fff;padding:16px 20px;border-radius:20px 20px 0 0;display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div><div style="font-size:19px;font-weight:bold">General Handyman Solutions</div><div style="color:#e42535;font-size:13px">Fairfield \u2022 Vacaville \u2022 Vallejo \u2022 Solano County</div></div>'
     + '<div style="white-space:nowrap;padding-top:2px"><a href="?lang=' + other21 + '" style="color:#fff;border:1px solid #555;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;text-decoration:none">' + (initLang === 'es' ? 'EN' : 'ES') + '</a></div></div>'
     + '<div style="background:#17171b;border:1px solid #2a2a31;border-top:0;border-radius:0 0 20px 20px;padding:18px 20px">'
     + noticeHtml
-    + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h2 style="margin:0">' + S.titleInv + ' ' + escMail(pub.id) + '</h2><span style="background:' + badge[0] + ';color:' + badge[1] + ';border-radius:999px;padding:6px 14px;font-weight:700;font-size:13px;text-transform:uppercase">' + escMail(statusLabel) + '</span></div>'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h2 style="margin:0">' + docTitle + ' ' + escMail(pub.id) + '</h2><span style="background:' + badge[0] + ';color:' + badge[1] + ';border-radius:999px;padding:6px 14px;font-weight:700;font-size:13px;text-transform:uppercase">' + escMail(statusLabel) + '</span></div>'
     + '<p style="color:#a49d93">' + S.billedTo + ' <b>' + escMail(pub.customerName) + '</b>' + (pub.dueDate ? ' \u2022 ' + S.due + ' <b>' + escMail(pub.dueDate) + '</b>' : '') + '</p>'
     + '<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="text-align:left;padding:8px">' + S.thDesc + '</th><th style="padding:8px">' + S.thQty + '</th><th style="text-align:right;padding:8px">' + S.thEach + '</th><th style="text-align:right;padding:8px">' + S.thLine + '</th></tr>' + rows + '</table>'
     + '<p>' + S.subtotal + ': <b>' + usd(pub.subtotal) + '</b></p>'
@@ -5143,17 +5421,13 @@ function invoicePageHtml(inv, langOverride, notice) {
     + '<p style="color:#a49d93;font-size:13px">' + S.questions + '</p>'
     + '</div></body></html>';
 }
-// ---------- Public estimate approval (added 2026-10-12) ----------
-// Customers review, approve, or decline an estimate from a public link — no
-// account needed. The estimate id (GHS-XXXXXX) in the emailed link is the
-// credential, same as invoice links.
-// "Your payment" panel for the public estimate page (added 2026-10-20):
-// the customer watches their authorization live — hold placed, approved
-// total authorized, final charge — in plain language, no account needed.
-// "Your payment" panel for the public estimate page (added 2026-10-20):
-// the customer watches their authorization live — hold placed, approved
-// total authorized, final charge — in plain language, no account needed.
-// v45: the panel speaks the page's language (EN | ES, one at a time).
+// ---------- v131: printable invoice document (the PDF) ----------
+// The branded paper copy Gabriel sends vendors (the Spartan lesson):
+// a STATIC document whose content follows the invoice mode — Modo A
+// (document / view-only) carries NO payment button, NO payment link and
+// NO payment action of any kind; Modo B prints ONLY its PayPal link;
+// Stripe mode prints the system invoice link. The admin opens it and
+// saves/prints to PDF, exactly like the estimate preview.
 function estimatePayPanelHtml(r, lang) {
   const PP = lang === 'es' ? {
     h: 'Tu pago', visit: 'Visita del estimado', balance: 'Autorización del saldo', charged: 'Cobrado', onHold: 'En espera — aún no se cobra',
@@ -5255,8 +5529,8 @@ function estimatePageHtml(r, user, langOverride, notice) {
       titleEst: 'Estimate', forWord: 'for', thWork: 'Work', thQty: 'Qty', thEach: 'Each', thLine: 'Line',
       laborSubtotal: 'Labor subtotal', materials: 'Materials', subtotal: 'Subtotal', total: 'Total',
       asap: 'ASAP / Emergency (+25%)', memberDisc: 'HomeCare member discount', discount: 'Discount', credit: 'Appointment credit',
-      dueToBook: 'Due to book:', balanceAt: 'Balance at completion:', matVarNote: 'Materials are estimated at today\'s prices. If the actual materials cost differs, your final balance is adjusted to the real cost — receipts available, never an extra labor charge.', teamNote: 'Team note:',
-      validUntil: 'Valid until', validNote: 'Estimate valid for 14 days.', expiredH: 'This estimate has expired', expiredBody: 'The price window on this estimate closed. Text or call (707) 862-3773 and the Team will send you a fresh one — usually the same day.',
+      dueToBook: 'Due to book:', balanceAt: 'Balance at completion:', dueTodayH: 'Charged when you approve — this is what you pay today to book your job.', matVarNote: 'Materials are estimated at today\'s prices. If the actual materials cost differs, your final balance is adjusted to the real cost — receipts available, never an extra labor charge.', teamNote: 'Team note:',
+      validUntil: 'Valid until', validNote: 'Estimate valid for 30 days.', expiredH: 'This estimate has expired', expiredBody: 'The price window on this estimate closed. Text or call (707) 862-3773 and the Team will send you a fresh one — usually the same day.',
       laborNote: 'Labor only — you buy materials/parts unless the Team says otherwise in writing.', materialsNote: 'Materials are included in this estimate.',
       photosH: 'Photos from the Team', optionsH: 'Choose your option', regularWord: 'Regular', memberWord: 'HomeCare member',
       questions: 'Questions? Text or call (707) 862-3773.',
@@ -5285,8 +5559,8 @@ function estimatePageHtml(r, user, langOverride, notice) {
       titleEst: 'Estimado', forWord: 'para', thWork: 'Trabajo', thQty: 'Cant.', thEach: 'Precio', thLine: 'Importe',
       laborSubtotal: 'Subtotal de mano de obra', materials: 'Materiales', subtotal: 'Subtotal', total: 'Total',
       asap: 'ASAP / Emergencia (+25%)', memberDisc: 'Descuento de miembro HomeCare', discount: 'Descuento', credit: 'Crédito de la cita',
-      dueToBook: 'Para apartar:', balanceAt: 'Saldo al terminar:', matVarNote: 'Los materiales se estiman a precios de hoy. Si el costo real de los materiales varía, tu saldo final se ajusta al costo real — recibos disponibles, nunca un cargo extra de mano de obra.', teamNote: 'Nota del Equipo:',
-      validUntil: 'Válido hasta el', validNote: 'Estimado válido por 14 días.', expiredH: 'Este estimado ya venció', expiredBody: 'La ventana de precio de este estimado cerró. Manda un texto o llama al (707) 862-3773 y el Equipo te envía uno nuevo — normalmente el mismo día.',
+      dueToBook: 'Para apartar:', balanceAt: 'Saldo al terminar:', dueTodayH: 'Se cobra cuando apruebas — esto es lo que pagas hoy para apartar tu trabajo.', matVarNote: 'Los materiales se estiman a precios de hoy. Si el costo real de los materiales varía, tu saldo final se ajusta al costo real — recibos disponibles, nunca un cargo extra de mano de obra.', teamNote: 'Nota del Equipo:',
+      validUntil: 'Válido hasta el', validNote: 'Estimado válido por 30 días.', expiredH: 'Este estimado ya venció', expiredBody: 'La ventana de precio de este estimado cerró. Manda un texto o llama al (707) 862-3773 y el Equipo te envía uno nuevo — normalmente el mismo día.',
       laborNote: 'Solo mano de obra — tú compras los materiales y piezas, a menos que el Equipo diga lo contrario por escrito.', materialsNote: 'Los materiales están incluidos en este estimado.',
       photosH: 'Fotos del Equipo', optionsH: 'Elige tu opción', regularWord: 'Normal', memberWord: 'Miembro HomeCare',
       questions: '¿Preguntas? Manda un texto o llama al (707) 862-3773.',
@@ -5353,7 +5627,16 @@ function estimatePageHtml(r, user, langOverride, notice) {
   const sums = (estimateHasMaterials(disp) ? '<p><span data-i18n="laborSubtotal">' + S.laborSubtotal + '</span>: <b>' + usd(disp.laborSubtotal) + '</b> • <span data-i18n="materials">' + S.materials + '</span>: <b>' + usd(disp.materialSubtotal) + '</b></p>' : '')
     + '<p><span data-i18n="subtotal">' + S.subtotal + '</span>: <b>' + usd(disp.subtotal) + '</b></p>' + adj
     + '<p style="font-size:22px"><span data-i18n="total">' + S.total + '</span>: <b>' + usd(disp.total) + '</b></p>'
-    + '<p><b data-i18n="dueToBook">' + S.dueToBook + '</b> ' + usd(disp.bookingDue) + ' • <b data-i18n="balanceAt">' + S.balanceAt + '</b> ' + usd(disp.balanceDue) + '</p>'
+    // v131 (Gabriel, 2026-12-24): THE CHARGE CARD — what the client pays
+    // FIRST is the visually primary number on the page, the moment the
+    // estimate arrives: Due to book big, with Total and Balance beside
+    // it. No hunting through the fine print to learn the charge.
+    + '<div style="background:#101013;border:2px solid #e42535;border-radius:12px;padding:14px 16px;margin:12px 0">'
+    + '<div style="font-size:12px;letter-spacing:.08em;color:#ff9aa2;font-weight:700;text-transform:uppercase"><span data-i18n="dueToBook">' + S.dueToBook + '</span></div>'
+    + '<div style="font-size:32px;font-weight:800;line-height:1.15">' + usd(disp.bookingDue) + '</div>'
+    + '<div style="color:#c9c4bc;font-size:14px" data-i18n="dueTodayH">' + S.dueTodayH + '</div>'
+    + '<div style="color:#a49d93;font-size:14px;margin-top:6px"><span data-i18n="total">' + S.total + '</span>: <b style="color:#e8e8ea">' + usd(disp.total) + '</b> • <span data-i18n="balanceAt">' + S.balanceAt + '</span> <b style="color:#e8e8ea">' + usd(disp.balanceDue) + '</b></div>'
+    + '</div>'
     + '<p style="color:#a49d93;font-size:13px" data-i18n="matVarNote">' + S.matVarNote + '</p>';
   // --- two-option picker ---
   let optionsBlock = '';
@@ -6177,20 +6460,18 @@ function invoiceFromEstimate(r) {
   const invNorm = depositMode ? normalizeInvoice({ items: invItems }) : norm;
   const cust = db.users.find(u => u.id === r.customerId);
   const email = (r.customerEmail || (cust && cust.email) || '').toLowerCase();
-  const inv = {
-    id: linkId('INV'), customerName: r.customerName || (cust ? cust.name : ''), customerEmail: email,
+  // v131: born through the ONE invoice factory (Stripe mode — the
+  // approved estimate's deposit is collected on the system rail).
+  const inv = createInvoiceRecord({
+    customerName: r.customerName || (cust ? cust.name : ''), customerEmail: email,
     customerPhone: r.customerPhone || (cust && cust.phone) || '', customerId: r.customerId || '',
     jobId: '', requestId: r.id, items: invNorm.items, subtotal: invNorm.subtotal,
     discount: invNorm.discount, total: invNorm.total, status: 'sent',
     notes: depositMode
       ? 'Deposit for approved estimate ' + r.id + ' (job total ' + usd(norm.total) + '). Balance at completion: ' + usd(e.balanceDue) + '.'
       : 'Auto-created from your approved estimate (' + r.id + '). Due to book: ' + usd(e.bookingDue) + ' • Balance at completion: ' + usd(e.balanceDue) + '.',
-    dueDate: '', createdAt: new Date().toISOString(), sentAt: new Date().toISOString(),
-    paidAt: null, paidMethod: '', paidAmount: 0, stripeSessionId: ''
-  };
-  if (!inv.customerId && email) { const c = db.users.find(u => u.role === 'customer' && u.email === email); if (c) inv.customerId = c.id; }
-  if (!Array.isArray(db.invoices)) db.invoices = [];
-  db.invoices.push(inv);
+    dueDate: '', payMode: 'stripe', sentAt: new Date().toISOString()
+  });
   return inv;
 }
 function automationReady() { return mailReady() || googleReady(); }
@@ -6760,8 +7041,8 @@ function assistantCreateCart(s, fields) {
   const items = [{ serviceId: s.serviceId, name: cleanText(fields.serviceName, 120) || (route ? route.nameEn : s.serviceId), qty: 1, unitPrice: svc.p, lineTotal: money(svc.p), memberUnit: svc.m }];
   for (const e of q.extras) items.push({ serviceId: '', name: e.name, qty: 1, unitPrice: e.price, lineTotal: money(e.price), memberUnit: e.nodisc ? e.price : money(e.price * 0.8), addonOf: s.serviceId, addonId: e.id });
   const totals = cartTotals(items);
-  const c = { id: linkId('CRT'), items, listTotal: totals.listTotal, memberTotal: totals.memberTotal, note: 'Created by the app contact assistant (chat).' + (s.asap ? ' ASAP requested.' : ''), customerName: cleanText(fields.name || s.name, 80), customerPhone: cleanText(fields.phone || s.phone, 40), customerEmail: cleanText(fields.email || s.email, 160).toLowerCase(), lang: s.lang, status: 'open', customer: null, memberApplied: !!s.isMember, payPi: '', payment: null, requestId: '', paidAt: null, createdBy: 'assistant', assistantPhotos: s.photos.slice(0, 6), source: 'assistant', createdAt: new Date().toISOString() };
-  cartsOf().push(c);
+  // v131: born through THE cart factory (the Builder's one shape).
+  const c = buildCartRecord({ items, note: 'Created by the app contact assistant (chat).' + (s.asap ? ' ASAP requested.' : ''), customerName: fields.name || s.name, customerPhone: fields.phone || s.phone, customerEmail: fields.email || s.email, lang: s.lang, memberApplied: !!s.isMember, createdBy: 'assistant', source: 'assistant', extra: { assistantPhotos: s.photos.slice(0, 6) } });
   botStatsBump('carts'); // v106: the bot built a real cart — count it
   save();
   const due = s.isMember ? totals.memberTotal : totals.listTotal;
@@ -7083,7 +7364,7 @@ async function handleRequest(req, res) {
   // With the env unset (everywhere today), all hosts behave as before.
   if (process.env.MERGED_DOMAIN_LIVE === '1') {
     const reqHost = String(req.headers.host || '').split(':')[0].toLowerCase();
-    if (reqHost === 'app.generalhandymans.app' && p !== '/api/stripe/webhook') {
+    if (reqHost === 'app.generalhandymans.app' && p !== '/api/stripe/webhook' && p !== '/api/paypal/webhook') {
       res.writeHead(308, { Location: 'https://generalhandymans.app' + req.url });
       return res.end();
     }
@@ -7958,8 +8239,8 @@ async function handleRequest(req, res) {
     const def = SEASONAL_SERVICES.find(s => s.serviceId === sid);
     const items = normalizeCartItems([{ serviceId: def.cartServiceId || sid, name: prop.name, qty: 1, unitPrice: prop.list }]);
     const totals = cartTotals(items);
-    const c = { id: linkId('CRT'), items, listTotal: totals.listTotal, memberTotal: totals.memberTotal, note: '', customerName: user.name || '', customerPhone: user.phone || '', customerEmail: (user.email || '').toLowerCase(), lang: userLangOf(user), status: 'open', customer: null, memberApplied: false, payPi: '', payment: null, requestId: '', paidAt: null, createdBy: 'seasonal', seasonal: { serviceId: sid, seasonKey: prop.seasonKey }, source: user.source || null, createdAt: new Date().toISOString() };
-    cartsOf().push(c);
+    // v131: born through THE cart factory (the Builder's one shape).
+    const c = buildCartRecord({ items, customerName: user.name || '', customerPhone: user.phone || '', customerEmail: user.email || '', lang: userLangOf(user), createdBy: 'seasonal', source: user.source || null, extra: { seasonal: { serviceId: sid, seasonKey: prop.seasonKey } } });
     seasonalActionsOf().push({ id: id('SEA'), userId: user.id, serviceId: sid, seasonKey: prop.seasonKey, status: 'booked', cartId: c.id, at: new Date().toISOString() });
     audit(user, 'seasonal.confirm', c.id, sid + ' · ' + prop.seasonKey + ' · ' + usd(totals.listTotal));
     save();
@@ -8035,8 +8316,8 @@ async function handleRequest(req, res) {
     }
     const totals = cartTotals(items);
     if (!(totals.listTotal > 0)) return send(res, 400, { error: 'the cart total must be over $0' });
-    const c = { id: linkId('CRT'), items, listTotal: totals.listTotal, memberTotal: totals.memberTotal, note: cleanText(b.note, 500), customerName: cleanText(b.customerName, 80), customerPhone: cleanText(b.customerPhone, 40), customerEmail: cleanText(b.customerEmail, 160).toLowerCase(), lang: b.lang === 'es' ? 'es' : 'en', status: 'open', customer: null, memberApplied: false, payPi: '', payment: null, requestId: '', paidAt: null, createdBy: user.id, soldByWorkerId: user.id, source: ensureReferralCode(user), createdAt: new Date().toISOString() };
-    cartsOf().push(c);
+    // v131: born through THE cart factory (the Builder's one shape).
+    const c = buildCartRecord({ items, note: b.note, customerName: b.customerName, customerPhone: b.customerPhone, customerEmail: b.customerEmail, lang: b.lang, createdBy: user.id, source: ensureReferralCode(user), extra: { soldByWorkerId: user.id } });
     audit(user, 'cart.tech_create', c.id, items.length + ' item(s) · ' + usd(c.listTotal) + ' · sold by ' + user.name);
     save();
     return send(res, 201, { cart: publicCart(c), link: cartLink(c) });
@@ -8091,9 +8372,10 @@ async function handleRequest(req, res) {
     // this path. The protections are the guards above + full admin
     // visibility from this moment (flag + notification + audit).
     est.sentAt = new Date().toISOString();
-    if (!est.validUntil) est.validUntil = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    if (!est.validUntil) est.validUntil = defaultEstimateValidUntil();
     est.remindedAt = null;
     r.estimate = est; r.quote = est.total; r.status = 'Quoted';
+    armEstimateFollowUps(r);
     r.messages.push({ from: 'team', name: user.name + ' · General Handyman Solutions', text: 'Professional estimate sent: $' + est.total.toFixed(2) + ' total (' + (estimateHasMaterials(est) ? 'materials included in this estimate' : 'labor only — you buy materials/parts') + '). Due to book: $' + est.bookingDue.toFixed(2) + '; balance at completion: $' + est.balanceDue.toFixed(2) + '.', at: new Date().toISOString() });
     db.requests.unshift(r);
     if (r.customerId) notify(r.customerId, 'quote', 'You received a professional estimate for request ' + r.id + ': $' + est.total.toFixed(2) + '. Open your request to review it and approve.', '/estimate/' + r.id);
@@ -8398,6 +8680,7 @@ async function handleRequest(req, res) {
     if (!requireRole(user, ['customer', 'worker', 'admin'], res)) return;
     if (user.role === 'admin') { sweepEstimateReminders(); sweepFollowups(); }
     let list = user.role === 'admin' ? db.requests : db.requests.filter(r => r.customerId === user.id);
+    if (user.role === 'admin') { let lcDirty132 = false; list.forEach(r => { if (refreshEstimateLifecycle(r)) lcDirty132 = true; }); if (lcDirty132) save(); }
     if (user.role === 'admin') list = list.map(r => { const c = db.users.find(u => u.id === r.customerId); const ei = (db.invoices || []).find(x => x.requestId === r.id); return Object.assign({}, r, { customerPhone: r.customerPhone || (c ? (c.phone || '') : ''), customerEmail: r.customerEmail || (c ? c.email : ''), customerHomeCare: c ? (c.homeCareStatus || 'none') : 'none', estimateInvoice: ei ? { id: ei.id, status: ei.status } : null }); });
     return send(res, 200, { requests: list });
   }
@@ -8414,9 +8697,10 @@ async function handleRequest(req, res) {
         // the 48-hour reminder clock — the default validity is 7 days from
         // this send unless Gabriel picked a date in the builder.
         est.sentAt = new Date().toISOString();
-        if (!est.validUntil) est.validUntil = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+        if (!est.validUntil) est.validUntil = defaultEstimateValidUntil();
         est.remindedAt = null;
         r.estimate = est; r.quote = est.total; r.status = 'Quoted'; r.quoteNote = b.note || '';
+        armEstimateFollowUps(r);
         r.messages = r.messages || [];
         const totalText = '$' + est.total.toFixed(2);
         let quoteText = 'Professional estimate sent: ' + totalText + ' total after the adjustments shown in your estimate (' + (estimateHasMaterials(est) ? 'materials included in this estimate' : 'labor only — you buy materials/parts') + ').';
@@ -8438,8 +8722,9 @@ async function handleRequest(req, res) {
       r.messages = r.messages || [];
       if (b.action === 'approve' && estimateIsExpired(r.estimate)) return send(res, 400, { error: 'this estimate has expired — ask the Team for a fresh one' });
       if (b.action === 'approve') { r.status = 'Approved'; r.messages.push({ from: 'customer', name: user.name, text: 'Approved the quote. Ready to schedule.', at: new Date().toISOString() }); notifyAdmins('quote', user.name + ' APPROVED the quote on ' + r.id + ' ($' + (r.quote || 0) + ').'); fireAutomation('quote_decision', Object.assign(requestAutomationPayload(r), { decision: 'approved' })); }
+      if (b.action === 'approve') onEstimateApproved(r);
       if (b.action === 'approve') await tryHoldIncrementAfterApproval(r); // increment only — never a capture; failures land on r.holdSync
-      if (b.action === 'decline') { r.status = 'Declined'; r.messages.push({ from: 'customer', name: user.name, text: 'Declined the quote for now.', at: new Date().toISOString() }); notifyAdmins('quote', user.name + ' declined the quote on ' + r.id + '.'); fireAutomation('quote_decision', Object.assign(requestAutomationPayload(r), { decision: 'declined' })); }
+      if (b.action === 'decline') { r.status = 'Declined'; cancelEstimateFollowUps(r); r.messages.push({ from: 'customer', name: user.name, text: 'Declined the quote for now.', at: new Date().toISOString() }); notifyAdmins('quote', user.name + ' declined the quote on ' + r.id + '.'); fireAutomation('quote_decision', Object.assign(requestAutomationPayload(r), { decision: 'declined' })); }
     } else return send(res, 404, { error: 'request not found' }); // v101 (BAJA-2): unified with the missing-request answer — no existence oracle
     if (user && user.role === 'admin') { const parts = []; if (b.estimate || typeof b.quote === 'number') parts.push('quote $' + (r.quote || 0)); if (b.status) parts.push('status ' + b.status); audit(user, 'request.update', r.id, parts.join(' · ')); }
     save(); return send(res, 200, { request: r, automation });
@@ -8452,6 +8737,57 @@ async function handleRequest(req, res) {
     audit(user, 'request.delete', removed.id, removed.service || '');
     save(); return send(res, 200, { ok: true, deleted: removed.id });
   }
+
+  // ---------- v132: Gabriel's own controls on estimates (admin) ----------
+  // His records are never locked against him: delete the estimate only,
+  // reactivate a closed-db estimate, mark a follow-up draft as sent by
+  // hand, and bulk-clear closed-db estimates. Every action is audited.
+  const estDelMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate$/);
+  if (estDelMatch && req.method === 'DELETE') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const r = db.requests.find(x => x.id === estDelMatch[1]);
+    if (!r) return send(res, 404, { error: 'request not found' });
+    if (!r.estimate) return send(res, 400, { error: 'this request has no estimate to delete' });
+    const tot132 = r.estimate.total;
+    r.estimate = null; r.quote = null;
+    if (r.status === 'Quoted') r.status = 'New';
+    audit(user, 'estimate.delete', r.id, 'estimate only (' + usd(tot132 || 0) + ') deleted by Gabriel \u2014 the request and the client stay in the CRM');
+    save(); return send(res, 200, { ok: true, request: r });
+  }
+  const estReactMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate\/reactivate$/);
+  if (estReactMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const r = db.requests.find(x => x.id === estReactMatch[1]);
+    if (!r) return send(res, 404, { error: 'request not found' });
+    if (!r.estimate) return send(res, 400, { error: 'this request has no estimate' });
+    r.estimate.validUntil = defaultEstimateValidUntil(); // fresh 30-day window
+    r.estimate.followUpBaseAt = new Date().toISOString();
+    r.estimate.lifecycle = 'active'; r.estimate.closedDbAt = null;
+    r.estimate.followUps = buildEstimateFollowUps(r);
+    if (['Declined', 'Closed', 'Cancelled'].includes(r.status)) r.status = 'Quoted';
+    audit(user, 'estimate.reactivate', r.id, 'reactivated from the database by Gabriel \u2014 fresh 30-day validity + a new weekly follow-up plan');
+    save(); return send(res, 200, { ok: true, request: r });
+  }
+  const fuSentMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate\/followups\/(\d+)\/sent$/);
+  if (fuSentMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const r = db.requests.find(x => x.id === fuSentMatch[1]);
+    if (!r || !r.estimate || !Array.isArray(r.estimate.followUps)) return send(res, 404, { error: 'no follow-up plan on this estimate' });
+    const f = r.estimate.followUps[Number(fuSentMatch[2])];
+    if (!f) return send(res, 404, { error: 'follow-up not found' });
+    if (f.status !== 'draft') return send(res, 400, { error: 'this follow-up is already ' + f.status });
+    f.status = 'sent'; f.sentAt = new Date().toISOString();
+    audit(user, 'estimate.followup_sent', r.id, 'week ' + f.week + (f.kind === 'final' ? ' (final)' : '') + ' follow-up marked sent by Gabriel \u2014 the system itself sent nothing');
+    save(); return send(res, 200, { ok: true, followUp: f });
+  }
+  if (p === '/api/admin/estimates/cleanup-closed' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    let cleared132 = 0;
+    db.requests.forEach(r => { if (r.estimate && r.estimate.lifecycle === 'closed-db') { r.estimate = null; if (r.status === 'Quoted') r.status = 'New'; cleared132++; } });
+    audit(user, 'estimate.cleanup_closed', '', cleared132 + ' closed-db estimate(s) cleared by Gabriel \u2014 requests and clients stay in the CRM');
+    save(); return send(res, 200, { ok: true, cleared: cleared132 });
+  }
+
 
   // ---------- Estimate holds (admin) — Gabriel controls the money BY HAND ----------
   // Every money movement here is an explicit admin action. Nothing in this
@@ -8819,19 +9155,18 @@ async function handleRequest(req, res) {
     if (!norm.items.length) return send(res, 400, { error: 'add at least one priced line item' });
     if (!(norm.total > 0)) return send(res, 400, { error: 'invoice total must be more than $0' });
     const email = cleanText(b.customerEmail, 160).toLowerCase();
-    const inv = {
-      id: linkId('INV'), customerName: cleanText(b.customerName, 120), customerEmail: email,
+    // v131: mode + vendor ride the create. Vendor/B2B defaults to
+    // 'document' (SOLO DOCUMENTO); an explicit payMode always wins.
+    const vendor = b.vendor === true;
+    const payMode = INVOICE_PAY_MODES.includes(b.payMode) ? b.payMode : (vendor ? 'document' : 'stripe');
+    const inv = createInvoiceRecord({
+      customerName: cleanText(b.customerName, 120), customerEmail: email,
       customerPhone: cleanText(b.customerPhone, 40), customerId: cleanText(b.customerId, 40),
-      jobId: cleanText(b.jobId, 40), requestId: cleanText(b.requestId, 40), items: norm.items, subtotal: norm.subtotal,
-      discount: norm.discount, total: norm.total, status: 'draft',
-      notes: cleanText(b.notes, 1000), dueDate: cleanText(b.dueDate, 20),
-      createdAt: new Date().toISOString(), sentAt: null, paidAt: null, paidMethod: '', paidAmount: 0, stripeSessionId: ''
-    };
-    // Link to an app customer account by email when one exists, so the invoice
-    // also shows up in their dashboard.
-    if (!inv.customerId && email) { const c = db.users.find(u => u.role === 'customer' && u.email === email); if (c) inv.customerId = c.id; }
-    if (!Array.isArray(db.invoices)) db.invoices = [];
-    db.invoices.push(inv);
+      jobId: cleanText(b.jobId, 40), requestId: cleanText(b.requestId, 40), cartId: cleanText(b.cartId, 40),
+      items: norm.items, subtotal: norm.subtotal, discount: norm.discount, total: norm.total,
+      status: 'draft', notes: cleanText(b.notes, 1000), dueDate: cleanText(b.dueDate, 20),
+      payMode, docKind: b.docKind === 'view' ? 'view' : 'invoice', vendor, paypalLink: b.paypalLink
+    });
     notifyAdmins('invoice', 'Draft invoice ' + inv.id + ' created for ' + inv.customerName + ' (' + usd(inv.total) + ').');
     audit(user, 'invoice.create', inv.id, usd(inv.total) + ' · ' + inv.customerName);
     save(); return send(res, 201, { invoice: publicInvoice(inv) });
@@ -8865,8 +9200,14 @@ async function handleRequest(req, res) {
       save(); return send(res, 200, { invoice: publicInvoice(inv) });
     }
     if (action === 'mark-paid') {
+      if (inv.docKind === 'view') return send(res, 400, { error: 'a view-only document is never marked paid — it carries no payment' });
       if (!['draft', 'sent'].includes(inv.status)) return send(res, 400, { error: 'only draft or sent invoices can be marked paid' });
-      inv.status = 'paid'; inv.paidAt = new Date().toISOString();
+      inv.status = 'paid';
+      // v131: Gabriel can record the day the money actually landed
+      // (method + date), not just the day he taps the button.
+      const paidDate = cleanText(b.date, 20);
+      const paidTs = /^\d{4}-\d{2}-\d{2}$/.test(paidDate) ? new Date(paidDate + 'T12:00:00Z') : null;
+      inv.paidAt = (paidTs && !isNaN(paidTs.getTime())) ? paidTs.toISOString() : new Date().toISOString();
       inv.paidMethod = cleanText(b.method, 20) || 'manual';
       inv.paidAmount = inv.total;
       notifyAdmins('payment', 'Invoice ' + inv.id + ' marked PAID (' + usd(inv.total) + ', ' + inv.paidMethod + ').');
@@ -8942,6 +9283,16 @@ async function handleRequest(req, res) {
       if (b.requestId !== undefined) inv.requestId = cleanText(b.requestId, 40);
       if (b.notes !== undefined) inv.notes = cleanText(b.notes, 1000);
       if (b.dueDate !== undefined) inv.dueDate = cleanText(b.dueDate, 20);
+      // v131: the payment mode is editable while the invoice is unpaid —
+      // switching to PayPal retires any stamped Stripe pay session (same
+      // stale-session rule as a total change).
+      if (b.payMode !== undefined && INVOICE_PAY_MODES.includes(b.payMode) && b.payMode !== invoicePayMode(inv)) {
+        inv.payMode = b.payMode;
+        if (inv.paySessionId) { const staleSid = inv.paySessionId; inv.paySessionId = ''; if (stripeReady()) { try { await stripeApi('/checkout/sessions/' + staleSid + '/expire', {}); } catch (e) {} } }
+      }
+      if (b.paypalLink !== undefined) inv.paypalLink = cleanPaypalLink(b.paypalLink);
+      if (b.vendor !== undefined) inv.vendor = b.vendor === true;
+      if (b.docKind !== undefined) inv.docKind = b.docKind === 'view' ? 'view' : 'invoice';
     }
     audit(user, 'invoice.update', inv.id, onlyConfirm ? 'schedule confirmed' : 'total ' + usd(inv.total));
     if (b.confirmedDate !== undefined) inv.confirmedDate = cleanText(b.confirmedDate, 40);
@@ -8964,6 +9315,82 @@ async function handleRequest(req, res) {
     notifyAdmins('invoice', 'Invoice ' + inv.id + ' (' + inv.customerName + ', ' + usd(inv.total) + ') was deleted.');
     audit(user, 'invoice.delete', inv.id, inv.customerName || '');
     save(); return send(res, 200, { ok: true, deleted: inv.id });
+  }
+  // ---------- v131: invoice print (PDF) + PayPal API (admin) ----------
+  function invoicePrintHtml(inv) {
+  const pub = publicInvoice(inv);
+  const mode = invoicePayMode(inv);
+  const isView = pub.docKind === 'view';
+  const rows = (pub.items || []).map(it => '<tr><td style="padding:7px 8px;border-bottom:1px solid #ddd">' + escMail(it.description) + '</td><td style="padding:7px 8px;border-bottom:1px solid #ddd;text-align:center">' + escMail(it.qty) + '</td><td style="padding:7px 8px;border-bottom:1px solid #ddd;text-align:right">' + usd(it.unitPrice) + '</td><td style="padding:7px 8px;border-bottom:1px solid #ddd;text-align:right">' + usd(it.lineTotal) + '</td></tr>').join('');
+  const statusWord = pub.status === 'paid' ? 'PAID' : (isView ? 'VIEW ONLY' : 'UNPAID');
+  let payLine = '';
+  if (pub.status !== 'paid' && !isView && mode === 'paypal' && pub.paypalLink) payLine = '<p style="margin-top:16px">Pay online with PayPal: <b>' + escMail(pub.paypalLink) + '</b></p>';
+  else if (pub.status !== 'paid' && !isView && mode === 'stripe') payLine = '<p style="margin-top:16px">Pay online: <b>' + escMail(invoicePayLink(inv)) + '</b></p>';
+  else if (pub.status !== 'paid' && !isView && mode === 'document') payLine = '<p style="margin-top:16px;font-weight:700">DOCUMENT ONLY — no payment is collected with this document.</p>';
+  return '<!doctype html><html><meta charset="utf-8"><title>' + (isView ? 'Document' : 'Invoice') + ' ' + escMail(pub.id) + ' — General Handyman Solutions</title>'
+    + '<body style="font-family:system-ui,sans-serif;max-width:720px;margin:0 auto;padding:28px;color:#14181d;background:#fff">'
+    + '<div style="background:#14202e;color:#fff;padding:18px 22px;border-bottom:4px solid #e8a33d;display:flex;justify-content:space-between;align-items:flex-start"><div><div style="font-size:21px;font-weight:800">General Handyman Solutions</div><div style="color:#c9d4e0;font-size:13px">Fairfield, CA • (707) 862-3773 • generalhandymans@gmail.com</div></div><div style="text-align:right"><div style="font-size:19px;font-weight:800">' + (isView ? 'DOCUMENT' : 'INVOICE') + '</div><div style="color:#e8a33d;font-size:13px">' + escMail(pub.paypalNumber ? ('PayPal #' + pub.paypalNumber + ' • ') : '') + escMail(pub.id) + '</div></div></div>'
+    + '<div style="display:flex;justify-content:space-between;gap:16px;margin-top:16px;flex-wrap:wrap"><div><div style="color:#5a6672;font-size:11px;text-transform:uppercase">Billed to</div><b>' + escMail(pub.customerName) + '</b>' + (pub.customerEmail ? '<br>' + escMail(pub.customerEmail) : '') + (pub.customerPhone ? '<br>' + escMail(pub.customerPhone) : '') + '</div>'
+    + '<div><div style="color:#5a6672;font-size:11px;text-transform:uppercase">Status</div><b>' + statusWord + '</b><br><span style="color:#5a6672;font-size:13px">Issued ' + escMail(String(pub.createdAt || '').slice(0, 10)) + (pub.dueDate ? ' • Due ' + escMail(pub.dueDate) : '') + '</span></div></div>'
+    + '<table style="width:100%;border-collapse:collapse;margin-top:16px;font-size:14px"><tr style="background:#14202e;color:#fff"><th style="text-align:left;padding:8px">Description</th><th style="padding:8px">Qty</th><th style="text-align:right;padding:8px">Each</th><th style="text-align:right;padding:8px">Line</th></tr>' + rows + '</table>'
+    + '<div style="text-align:right;margin-top:10px"><div>Subtotal: <b>' + usd(pub.subtotal) + '</b></div>'
+    + (pub.discount > 0 ? '<div>Discount: <b>-' + usd(pub.discount) + '</b></div>' : '')
+    + '<div style="font-size:19px;margin-top:4px">Total due: <b>' + usd(pub.total) + '</b></div></div>'
+    + (pub.notes ? '<p style="color:#333;margin-top:16px">' + escMail(pub.notes) + '</p>' : '')
+    + payLine
+    + (pub.status === 'paid' ? '<p style="margin-top:16px"><b>Paid' + (pub.paidMethod ? ' via ' + escMail(pub.paidMethod) : '') + (pub.paidAt ? ' on ' + escMail(String(pub.paidAt).slice(0, 10)) : '') + ' — thank you!</b></p>' : '')
+    + '<p style="color:#5a6672;font-size:12px;margin-top:26px;border-top:1px solid #ddd;padding-top:10px">General Handyman Solutions LLC • Fairfield, CA • (707) 862-3773 • Thank you for your business.</p>'
+    + '<script>window.onload=function(){ setTimeout(function(){ window.print(); }, 250); };</scr' + 'ipt></body></html>';
+}
+// ---------- Public estimate approval (added 2026-10-12) ----------
+// Customers review, approve, or decline an estimate from a public link — no
+// account needed. The estimate id (GHS-XXXXXX) in the emailed link is the
+// credential, same as invoice links.
+// "Your payment" panel for the public estimate page (added 2026-10-20):
+// the customer watches their authorization live — hold placed, approved
+// total authorized, final charge — in plain language, no account needed.
+// "Your payment" panel for the public estimate page (added 2026-10-20):
+// the customer watches their authorization live — hold placed, approved
+// total authorized, final charge — in plain language, no account needed.
+// v45: the panel speaks the page's language (EN | ES, one at a time).
+const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
+  if (invPrintMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const inv = (db.invoices || []).find(x => x.id === invPrintMatch[1]);
+    if (!inv) return send(res, 404, { error: 'invoice not found' });
+    return send(res, 200, { html: invoicePrintHtml(inv) });
+  }
+  if (p === '/api/admin/paypal/status' && req.method === 'GET') {
+    if (!requireRole(user, ['admin'], res)) return;
+    return send(res, 200, { configured: paypalConfigured(), webhookConfigured: paypalWebhookConfigured(), env: process.env.PAYPAL_ENV === 'sandbox' ? 'sandbox' : 'live' });
+  }
+  const invPaypalMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/(paypal-create|paypal-sync)$/);
+  if (invPaypalMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const inv = (db.invoices || []).find(x => x.id === invPaypalMatch[1]);
+    if (!inv) return send(res, 404, { error: 'invoice not found' });
+    if (!paypalConfigured()) return send(res, 400, { error: 'PayPal API is not configured on the server yet (PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET missing). You can still paste a PayPal payment link by hand on this invoice.' });
+    try {
+      if (invPaypalMatch[2] === 'paypal-create') {
+        if (inv.docKind === 'view') return send(res, 400, { error: 'a view-only document never gets a payment link' });
+        if (inv.status === 'paid') return send(res, 400, { error: 'invoice is already paid' });
+        if (inv.paypalInvoiceId) return send(res, 400, { error: 'this invoice already has PayPal invoice ' + inv.paypalInvoiceId + ' — use Sync instead of creating a duplicate' });
+        const reg = await paypalCreateAndSendInvoice(inv);
+        applyPaypalRegistry(inv, reg);
+        inv.payMode = 'paypal';
+        if (inv.status === 'draft') { inv.status = 'sent'; inv.sentAt = new Date().toISOString(); }
+        audit(user, 'invoice.paypal_create', inv.id, 'PayPal #' + (inv.paypalNumber || '') + ' · ' + inv.paypalInvoiceId + ' · ' + usd(inv.total));
+        notifyAdmins('invoice', 'PayPal invoice #' + (inv.paypalNumber || '') + ' created for ' + inv.id + ' (' + usd(inv.total) + ') and sent to ' + inv.customerEmail + '.');
+        save(); return send(res, 200, { invoice: publicInvoice(inv) });
+      }
+      // paypal-sync: pull the exact registry + payment state from PayPal.
+      if (!inv.paypalInvoiceId) return send(res, 400, { error: 'this invoice has no PayPal invoice yet — create it first' });
+      const reg = await paypalGetInvoice(inv.paypalInvoiceId);
+      applyPaypalRegistry(inv, reg);
+      audit(user, 'invoice.paypal_sync', inv.id, 'PayPal status ' + (inv.paypalStatus || ''));
+      if ((reg.paypalStatus === 'PAID' || reg.paypalStatus === 'MARKED_AS_PAID') && inv.status !== 'paid') settleInvoicePaidFromPayPal(inv, 'paypal sync');
+      save(); return send(res, 200, { invoice: publicInvoice(inv) });
+    } catch (e) { console.error('paypal invoice action failed', inv.id, e.message); return send(res, 502, { error: e.message }); }
   }
 
   // ---------- jobs / marketplace ----------
@@ -11606,7 +12033,7 @@ async function handleRequest(req, res) {
     const b = await readBody(req);
     const base = (b.requestId && db.requests.find(x => x.id === b.requestId)) || {};
     const tmpR = Object.assign({}, base, { id: base.id || 'PREVIEW', customerName: cleanText(b.customerName, 80) || base.customerName || '', customerEmail: cleanText(b.customerEmail, 160) || base.customerEmail || '', service: cleanText(b.service, 120) || base.service || '', city: cleanText(b.city, 80) || base.city || '', description: cleanText(b.description, 1000) || base.description || '', quoteNote: cleanText(b.note, 1000) || '', status: 'Quoted', estimate: normalizeEstimate(b.estimate || {}, base.estimateType ? base : null) });
-    if (!tmpR.estimate.validUntil) tmpR.estimate.validUntil = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+    if (!tmpR.estimate.validUntil) tmpR.estimate.validUntil = defaultEstimateValidUntil();
     return send(res, 200, { html: estimatePageHtml(tmpR, null, b.lang === 'es' ? 'es' : 'en') });
   }
   const dupEstMatch = p.match(/^\/api\/requests\/([\w-]+)\/duplicate-estimate$/);
@@ -11632,9 +12059,10 @@ async function handleRequest(req, res) {
     if (!items.length) return send(res, 400, { error: 'add at least one service to the cart' });
     const totals = cartTotals(items);
     if (!(totals.listTotal > 0)) return send(res, 400, { error: 'the cart total must be over $0' });
-    const c = { id: linkId('CRT'), items, listTotal: totals.listTotal, memberTotal: totals.memberTotal, note: cleanText(b.note, 500), customerName: cleanText(b.customerName, 80), customerPhone: cleanText(b.customerPhone, 40), customerEmail: cleanText(b.customerEmail, 160).toLowerCase(), lang: b.lang === 'es' ? 'es' : 'en', payFull: b.payFull === true, status: 'open', customer: null, memberApplied: false, payPi: '', payment: null, requestId: '', paidAt: null, createdBy: user.id, createdAt: new Date().toISOString() };
-    cartsOf().push(c);
-    audit(user, 'cart.create', c.id, items.length + ' item(s) · ' + usd(c.listTotal));
+    // v131: THE Builder creates through THE cart factory; v130: the
+    // optional custom "Due to book" is validated against the total.
+    const c = buildCartRecord({ items, note: b.note, customerName: b.customerName, customerPhone: b.customerPhone, customerEmail: b.customerEmail, lang: b.lang, payFull: b.payFull === true, dueToBook: cleanDueToBook(b.dueToBook, totals.listTotal), createdBy: user.id });
+    audit(user, 'cart.create', c.id, items.length + ' item(s) · ' + usd(c.listTotal) + (c.dueToBook ? ' · due to book ' + usd(c.dueToBook) : ''));
     save();
     return send(res, 201, { cart: publicCart(c) });
   }
@@ -11667,6 +12095,34 @@ async function handleRequest(req, res) {
     save();
     return send(res, 200, { cart: publicCart(c) });
   }
+
+  // ---------- v132: Gabriel's cart controls \u2014 delete + clean-up ----------
+  if (p === '/api/admin/carts/cleanup-archived' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const before132 = cartsOf().length;
+    db.carts = cartsOf().filter(x => x.status !== 'archived');
+    const n132 = before132 - db.carts.length;
+    audit(user, 'cart.cleanup_archived', '', n132 + ' archived cart(s) deleted by Gabriel (clean-up)');
+    save(); return send(res, 200, { ok: true, deleted: n132 });
+  }
+  if (p === '/api/admin/carts/parse-description' && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const b = await readBody(req);
+    const draft = parseDescriptionDraft(cleanText(b.text, 6000));
+    return send(res, 200, { ok: true, draft }); // a DRAFT only \u2014 nothing is created until Gabriel taps create in the Builder
+  }
+  const cartDelMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)$/);
+  if (cartDelMatch && req.method === 'DELETE') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const idx = cartsOf().findIndex(x => x.id === cartDelMatch[1]);
+    if (idx === -1) return send(res, 404, { error: 'cart not found' });
+    const gone132 = cartsOf()[idx];
+    if (gone132.status === 'paid') return send(res, 400, { error: 'this cart is paid and linked to order ' + (gone132.requestId || '') + ' \u2014 delete the order instead' });
+    cartsOf().splice(idx, 1);
+    audit(user, 'cart.delete', gone132.id, 'cart deleted by Gabriel (' + (gone132.customerName || '') + ' \u00b7 ' + usd(gone132.listTotal || 0) + ' \u00b7 was ' + gone132.status + ')');
+    save(); return send(res, 200, { ok: true, deleted: gone132.id });
+  }
+
   // v108: one-tap MANUAL cart reminder — the rescue panel's button. It
   // fires the EXACT mechanism the 48h sweep uses (sendAutomation
   // 'cart_reminder' with publicCart — same channel, same template), and
@@ -11748,9 +12204,69 @@ async function handleRequest(req, res) {
     if (b.note !== undefined) c.note = cleanText(b.note, 500);
     if (b.lang !== undefined) c.lang = b.lang === 'es' ? 'es' : 'en';
     if (b.payFull !== undefined) c.payFull = b.payFull === true; // v100: charge-in-full toggle rides the same edit (sessions already expired above)
+    if (b.dueToBook !== undefined) c.dueToBook = cleanDueToBook(b.dueToBook, totals.listTotal); // v130: custom down rides the same edit, re-validated against the NEW total
     audit(user, 'cart.edit', c.id, items.length + ' item(s) · ' + usd(c.listTotal));
     save();
     return send(res, 200, { cart: publicCart(c) });
+  }
+  // ---------- v131: THE BUILDER'S FIVE OUTPUTS (Gabriel, 2026-12-24) ----------
+  // One cart, one Builder, five documents — nothing parallel:
+  //   view            → Solo view: branded document, NO payment action,
+  //                     NO approval action (invoice store, docKind 'view').
+  //   estimate        → the estimate LINK the client approves; approval
+  //                     goes straight to collecting the Due to book
+  //                     (the standing flow — no second approval step).
+  //   invoice-view    → Invoice, solo documento (Modo A).
+  //   invoice-paypal  → Invoice PayPal (Modo B — PayPal is the only pay).
+  //   invoice-stripe  → Invoice Stripe (the classic system checkout).
+  // Every output is stamped on the cart (c.documents) and carries the
+  // cart id, so admin shows ONE clean record per document — no orphans.
+  const cartDocMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/document$/);
+  if (cartDocMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const c = cartsOf().find(x => x.id === cartDocMatch[1]);
+    if (!c) return send(res, 404, { error: 'cart not found' });
+    if (c.status === 'cancelled') return send(res, 400, { error: 'this cart was cancelled — build a new cart instead' });
+    const b = await readBody(req);
+    const output = cleanText(b.output, 30);
+    const OUTPUTS = ['view', 'estimate', 'invoice-view', 'invoice-paypal', 'invoice-stripe'];
+    if (!OUTPUTS.includes(output)) return send(res, 400, { error: 'unknown output — use one of: ' + OUTPUTS.join(', ') });
+    const vendor = b.vendor === true;
+    const asMember = !!c.memberApplied && !vendor; // v126: vendor NEVER gets member pricing/promo
+    const docItems = (c.items || []).map(it => ({ description: it.name, qty: it.qty, unitPrice: asMember ? it.memberUnit : it.unitPrice }));
+    const stampDoc = (kind, docId, mode) => {
+      if (!Array.isArray(c.documents)) c.documents = [];
+      c.documents.push({ kind, id: docId, mode: mode || '', at: new Date().toISOString() });
+    };
+    if (output === 'estimate') {
+      const estItems = (c.items || []).map(it => ({ description: it.name, qty: it.qty, unitPrice: asMember ? it.memberUnit : it.unitPrice, type: it.custom ? (it.kind === 'material' ? 'material' : 'labor') : (Number(it.memberUnit) < Number(it.unitPrice) ? 'labor' : 'material') }));
+      const effTotal = asMember ? c.memberTotal : c.listTotal;
+      const bookingDue = cartSplit(c, Math.round(effTotal * 100)).depositCents / 100;
+      const est = normalizeEstimate({ items: estItems, bookingDue, noMemberPromo: vendor, validUntil: defaultEstimateValidUntil() }, null);
+      est.sentAt = new Date().toISOString(); // v132: a Builder estimate is born sent (Gabriel sends the link) — its follow-up plan arms now
+      const r = { id: linkId('GHS'), customerId: '', customerName: c.customerName || '', customerEmail: c.customerEmail || '', customerPhone: c.customerPhone || '', service: (c.items && c.items[0] ? c.items[0].name : '') || '', description: 'Estimate built from cart ' + c.id + (c.note ? ' — ' + c.note : ''), city: '', address: '', when: '', estimateType: 'menu', membership: asMember ? 'member' : 'none', estimateDue: 0, status: 'Quoted', quote: null, quoteNote: '', estimate: est, photos: [], teamCreated: true, fromCartId: c.id, messages: [{ from: 'team', name: 'General Handyman Solutions Team', text: 'Estimate ' + 'created from cart ' + c.id + ' — review it in the Builder flow and send the link to the customer.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
+      if (r.customerEmail) { const cu = db.users.find(u => u.role === 'customer' && u.email === r.customerEmail); if (cu) r.customerId = cu.id; }
+      db.requests.unshift(r);
+      armEstimateFollowUps(r);
+      stampDoc('estimate', r.id, '');
+      audit(user, 'cart.document', c.id, 'estimate ' + r.id + ' · ' + usd(est.total) + ' · due to book ' + usd(est.bookingDue));
+      save();
+      return send(res, 201, { ok: true, document: { kind: 'estimate', id: r.id, link: estimatePageLink(r), total: est.total, bookingDue: est.bookingDue, balanceDue: est.balanceDue }, cart: publicCart(c) });
+    }
+    const norm = normalizeInvoice({ items: docItems, discount: 0 });
+    if (!(norm.total > 0)) return send(res, 400, { error: 'the cart total must be over $0' });
+    const modeMap = { 'view': ['document', 'view'], 'invoice-view': ['document', 'invoice'], 'invoice-paypal': ['paypal', 'invoice'], 'invoice-stripe': ['stripe', 'invoice'] };
+    const inv = createInvoiceRecord({
+      customerName: c.customerName || '', customerEmail: c.customerEmail || '', customerPhone: c.customerPhone || '',
+      cartId: c.id, items: norm.items, subtotal: norm.subtotal, discount: 0, total: norm.total,
+      status: 'draft', notes: cleanText(b.notes, 1000) || c.note || '', dueDate: cleanText(b.dueDate, 20),
+      payMode: modeMap[output][0], docKind: modeMap[output][1], vendor, paypalLink: b.paypalLink
+    });
+    stampDoc(output === 'view' ? 'view' : 'invoice', inv.id, inv.payMode);
+    audit(user, 'cart.document', c.id, output + ' → ' + inv.id + ' · ' + usd(inv.total) + ' · mode ' + inv.payMode);
+    notifyAdmins('invoice', 'Draft ' + (inv.docKind === 'view' ? 'view-only document' : 'invoice') + ' ' + inv.id + ' created from cart ' + c.id + ' (' + usd(inv.total) + ', mode ' + inv.payMode + ').');
+    save();
+    return send(res, 201, { ok: true, document: { kind: inv.docKind === 'view' ? 'view' : 'invoice', id: inv.id, link: invoicePayLink(inv), total: inv.total, payMode: inv.payMode }, invoice: publicInvoice(inv), cart: publicCart(c) });
   }
   // v69: adjust the BALANCE of a deposit-state cart order (Gabriel,
   // 2026-10-25 — "modificar el total para que paguen al final con los
@@ -12280,6 +12796,11 @@ async function handleRequest(req, res) {
     if (!inv) return send(res, 404, { error: 'invoice not found' });
     if (inv.status === 'paid') return send(res, 400, { error: 'this invoice is already paid' });
     if (inv.status === 'cancelled') return send(res, 400, { error: 'this invoice was cancelled — contact the Team' });
+    // v131: only Stripe-mode invoices can pay through this rail. A
+    // document invoice has NO payment action anywhere; a PayPal invoice
+    // pays on its own PayPal link, never here.
+    if (inv.docKind === 'view' || invoicePayMode(inv) === 'document') return send(res, 400, { error: 'this is a view-only document — no payment is taken on it' });
+    if (invoicePayMode(inv) === 'paypal') return send(res, 400, { error: 'this invoice is paid through PayPal — use the PayPal link on the invoice' });
     if (!stripeReady()) return send(res, 400, { error: 'online payments are not connected yet — text/call (707) 862-3773 to pay another way' });
     try {
       const body = await readBody(req);
@@ -12311,6 +12832,32 @@ async function handleRequest(req, res) {
       const s = await stripeApi('/billing_portal/sessions', { customer: user.stripeCustomerId, return_url: appBase() + '/' });
       return send(res, 200, { url: s.url });
     } catch (e) { console.error('stripe portal failed', e.message); return send(res, 502, { error: 'billing portal unavailable — try again in a minute' }); }
+  }
+  // ---------- v131: PayPal webhook ----------
+  // PayPal calls this when an API-created invoice changes state. The
+  // signature is verified WITH PayPal (never trusted from headers
+  // alone); a PAID event settles the GHS invoice through the same
+  // side-effect path as every other rail.
+  if (p === '/api/paypal/webhook' && req.method === 'POST') {
+    const raw = await readRawBody(req);
+    if (!paypalWebhookConfigured()) { console.error('paypal webhook: received but PAYPAL_WEBHOOK_ID/API is not configured — event dropped'); return send(res, 503, { error: 'paypal webhook not configured' }); }
+    let verified = false;
+    try { verified = await paypalVerifyWebhook(req.headers, raw.toString('utf8')); } catch (e) { verified = false; }
+    if (!verified) { console.error('paypal webhook: signature verification FAILED — event dropped'); audit(null, 'paypal.webhook_bad_signature', '', 'webhook POST failed PayPal signature verification (' + raw.length + ' bytes)'); save(); return send(res, 400, { error: 'bad signature' }); }
+    let ev = null;
+    try { ev = JSON.parse(raw.toString('utf8')); } catch (e) { return send(res, 200, { ok: true, ignored: 'unparseable' }); }
+    const type = String((ev && ev.event_type) || '');
+    const resId = ev && ev.resource && ev.resource.id;
+    const inv = resId ? (db.invoices || []).find(x => x.paypalInvoiceId && x.paypalInvoiceId === resId) : null;
+    if (inv) {
+      if (type === 'INVOICING.INVOICE.PAID' || type === 'INVOICING.INVOICE.UPDATED') {
+        try { const reg = await paypalGetInvoice(inv.paypalInvoiceId); applyPaypalRegistry(inv, reg); if (reg.paypalStatus === 'PAID' || reg.paypalStatus === 'MARKED_AS_PAID') settleInvoicePaidFromPayPal(inv, 'paypal webhook'); } catch (e) { console.error('paypal webhook sync failed', inv.id, e.message); }
+      } else if (type === 'INVOICING.INVOICE.CANCELLED') { inv.paypalStatus = 'CANCELLED'; audit(null, 'paypal.webhook', inv.id, 'invoice cancelled at PayPal'); }
+      save();
+    } else if (resId) {
+      console.error('paypal webhook: event ' + type + ' names unknown PayPal invoice ' + resId + ' — nothing recorded');
+    }
+    return send(res, 200, { ok: true });
   }
   if (p === '/api/stripe/webhook' && req.method === 'POST') {
     const raw = await readRawBody(req);
@@ -12649,6 +13196,7 @@ async function handleRequest(req, res) {
       notifyAdmins('quote', (r.customerName || 'Customer') + ' APPROVED the estimate on ' + r.id + ' (' + usd(r.estimate.total) + ') via the public link.');
       if (r.customerId) notify(r.customerId, 'quote', 'You approved the estimate on request ' + r.id + '. Your invoice is ready — pay online with the link below.', '#req=' + r.id);
       const inv = invoiceFromEstimate(r);
+      onEstimateApproved(r);
       notifyAdmins('invoice', 'Invoice ' + inv.id + ' auto-created from approved estimate on ' + r.id + ' (' + usd(inv.total) + ') — sent to ' + (inv.customerEmail || 'customer') + '.');
       save();
       fireAutomation('quote_decision', Object.assign(requestAutomationPayload(r), { decision: 'approved' }));
@@ -12661,6 +13209,7 @@ async function handleRequest(req, res) {
     }
     const reason = cleanText(b.reason, 500);
     r.status = 'Declined';
+    cancelEstimateFollowUps(r);
     r.messages.push({ from: 'customer', name: r.customerName || 'Customer', text: 'Declined the estimate from the public link.' + (reason ? ' Reason: ' + reason : ''), at: new Date().toISOString() });
     notifyAdmins('quote', (r.customerName || 'Customer') + ' declined the estimate on ' + r.id + '.' + (reason ? ' Reason: ' + reason : ''));
     save();
