@@ -322,7 +322,8 @@ function workerLang(){
 function WT(k){ const d = W_I18N[workerLang()]; return (d && d[k] != null) ? d[k] : (W_I18N.en[k] != null ? W_I18N.en[k] : k); }
 // v80.19: the ONE active language for any non-worker surface — admin
 // chrome too (Gabriel works in both; the toggle rules everywhere).
-function langOf(u){ return u && u.role === 'worker' ? workerLang() : menuLang(); }
+// (v133 follow-up: the langOf helper that lived here was verified
+// dead — zero callers — and removed in the cleanup pass.)
 function wTradeName(k){ return WT('trade_' + k); }
 function setWorkerLang(l){
   _workerLangChoice = (l === 'es') ? 'es' : 'en';
@@ -2089,7 +2090,6 @@ let custAck=false;
 document.getElementById('cAck').addEventListener('click', function(){ custAck=!custAck; this.textContent=(custAck?'☑':'☐')+CU('wzAckText'); this.style.borderColor=custAck?'#e42535':''; });
 ['cService','cEst','cCity','cWhen','cMember'].forEach(function(gid){ const g=document.getElementById(gid); if(g) g.addEventListener('click', custSummary); });
 document.getElementById('rDate').addEventListener('change', custSummary);
-['jService', 'jCity'].forEach(function(gid){ const g = document.getElementById(gid); if (g) { g.addEventListener('input', queueJobCandidates); g.addEventListener('change', queueJobCandidates); } });
 // Member pricing presentation (added 2026-10-21; policy updated same day):
 // a logged-in customer's membership picker is set FROM THE ACCOUNT, never
 // left on the $75 default — members of EVERY plan (HomeCare, HomeCare Plus,
@@ -2307,18 +2307,13 @@ async function duplicateEstimate(idv){
     alert('Duplicated as '+d.request.id+'.'); loadAdminRequests(); loadCalendar();
   }catch(e){ alert(e.message); }
 }
-async function newEstimate(){
-  const g=function(x){ return document.getElementById(x).value.trim(); };
-  const msg=document.getElementById('neMsg');
-  const body={ customerName:g('neName'), customerEmail:g('neEmail'), customerPhone:g('nePhone'), service:g('neService'), city:g('neCity') };
-  if(!body.customerName && !body.customerEmail){ msg.textContent='Add at least the customer name or email.'; return; }
-  try{ const d=await api('/api/admin/estimates/new',{method:'POST', body:JSON.stringify(body)});
-    ['neName','neEmail','nePhone','neService','neCity'].forEach(function(x){ document.getElementById(x).value=''; });
-    await loadAdminRequests(); loadCalendar();
-    msg.textContent='Created '+d.request.id+' — its estimate builder is at the top of Customer requests below.';
-    const card=document.getElementById('reqcard-'+d.request.id); if(card) card.scrollIntoView({behavior:'smooth', block:'start'});
-  }catch(e){ msg.textContent=e.message; }
-}
+// v133 follow-up (Gabriel, 2026-12-24): the standalone "+ Nuevo
+// estimado" creator is RETIRED — estimates are born ONLY from the
+// cart Builder's "Estimate" output (cartDocAct), so there is exactly
+// one estimate creation path. The /api/admin/estimates/new endpoint
+// stays on the server as an ops API (kept per the v133 Q4 rule);
+// existing estimates, their builders, sending and follow-ups are
+// untouched.
 function seedEstimateBuilder(r){ updateEstimateSummary(r.id); if(r.estimate) estPhotosSeed(r.id, r.estimate.photos||[]); }
 
 async function sendEstimate(idv, sendEmail){
@@ -4450,9 +4445,7 @@ async function loadAdmin(){
   loadAdminTraffic();
   loadAdminMoney();
   loadAdminBotStats();
-  loadAdminCartRescue();
   loadAdminCrm();
-  wireMarginPanel125();
   loadAdminDispatchers125();
   loadAdminWorkOrders125();
   loadAdminSprint();
@@ -4716,10 +4709,14 @@ async function loadAdminBotStats(){
   } catch (e) { host.innerHTML = '<p class="mut">' + S.couldNot + '</p>'; }
 }
 // ---------- v108: Cart rescue (admin) ----------
-// The rescue list: open proposals whose deposit has not landed yet,
-// biggest deposit first, with the one-tap reminder that fires the SAME
-// email the app sends automatically at 48 hours. Every number comes
-// from GET /api/admin/cart-rescue — this renderer invents nothing.
+// The rescue DATA: open proposals whose deposit has not landed yet,
+// with the one-tap reminder that fires the SAME email the app sends
+// automatically at 48 hours. Every number comes from
+// GET /api/admin/cart-rescue — the client invents nothing.
+// v133 follow-up: there is no separate rescue LIST anymore — the
+// payload, stamps and actions merged into the main Carts list
+// (loadAdminCarts); the strings + action functions below are what
+// the merged cards use.
 // v110: the TEXT channel — carts with a phone get a "Copy text"
 // button with the ready reminder (built server-side, in the payload);
 // Gabriel pastes it into Google Voice himself, the app sends nothing,
@@ -4729,44 +4726,14 @@ const ADM108 = {
   es: { title: 'Rescate de carritos', openTpl: '{n} carritos abiertos', waitingTpl: '{amt} en depósitos esperando', total: 'Total', depositDue: 'Depósito pendiente', daysOldTpl: 'hace {d} días', today: 'creado hoy', remind: 'Recordar', reminded: 'Recordatorio enviado', manualTpl: '{n} a mano', noEmail: 'Sin correo registrado', copyText: 'Copiar texto', texted: 'Texteado', noPhone: 'Sin teléfono registrado', copied: 'Texto copiado — pégalo en Google Voice y mándaselo al cliente. El carrito ya quedó marcado como texteado.', copyFailed: 'No se pudo copiar el texto automáticamente — mantén presionado el link del carrito.', none: 'No hay carritos abiertos — cada propuesta ya tiene su depósito. 🎉', confirmTpl: '¿Enviar el recordatorio de depósito de {id}?\n\nEl cliente recibe el mismo correo que la app manda automáticamente a las 48 horas, con el link para revisar y pagar el depósito.', notSent: 'El correo de recordatorio no salió. Motivo: ', couldNot: 'No se pudo cargar.', archivedTitle: 'Archivados — 14+ días sin pagar', archivedTpl: '{n} carritos archivados', archivedNote: 'Archivados automáticamente tras 14 días sin depósito. No cuentan en depósitos esperando. El cliente sigue en el CRM y el enlace sigue funcionando — abrirlo o pagarlo revive el carrito.', archivedOn: 'archivado', unarchive: 'Desarchivar / revivir', openLink: 'Abrir enlace' }
 };
 let cartRescueRowsCache = [];
-async function loadAdminCartRescue(){
-  const host = document.getElementById('adminCartRescue'); if (!host || !me || me.role !== 'admin') return;
-  const S = ADM108[menuLang()] || ADM108.en;
-  try {
-    const d = await api('/api/admin/cart-rescue');
-    const rows = d.carts || [];
-    const archived129 = d.archivedCarts || [];
-    cartRescueRowsCache = rows;
-    if (!rows.length && !archived129.length) { host.innerHTML = '<div class="card"><b>' + S.title + ':</b> ' + S.none + '</div>'; return; }
-    let h = '<div class="card"><b>' + S.title + ':</b> ' + S.openTpl.replace('{n}', d.count || rows.length) + ' · <b>' + S.waitingTpl.replace('{amt}', moneyFmt(d.totalDepositDue || 0)) + '</b>' + (archived129.length ? ' · <span class="mut">' + S.archivedTpl.replace('{n}', d.archivedCount || archived129.length) + '</span>' : '') + '</div>';
-    if (!rows.length) h += '<div class="card">' + S.none + '</div>';
-    h += rows.map(r => {
-      const contact = [r.customerEmail, r.customerPhone].filter(Boolean).map(escHtml).join(' • ');
-      const age = r.ageDays > 0 ? S.daysOldTpl.replace('{d}', r.ageDays) : S.today;
-      const rem = r.remindedAt ? ' · <span class="mut">' + S.reminded + (r.manualReminders ? ' (' + S.manualTpl.replace('{n}', r.manualReminders) + ')' : '') + '</span>' : '';
-      const txt = r.textedAt ? ' · <span class="mut">' + S.texted + ' · ' + escHtml(String(r.textedAt).slice(0, 10)) + (r.manualTexts ? ' · ×' + r.manualTexts : '') + '</span>' : '';
-      const btn = r.customerEmail ? '<button class="black" onclick="cartRescueRemind(\'' + r.id + '\')">' + S.remind + '</button>' : '<button class="ghost" disabled title="' + S.noEmail + '">' + S.remind + '</button>';
-      const txtBtn = r.customerPhone ? '<button class="ghost" onclick="cartRescueText(\'' + r.id + '\')">' + S.copyText + '</button>' : '<button class="ghost" disabled title="' + S.noPhone + '">' + S.copyText + '</button>';
-      return '<div class="card"><b>' + escHtml(r.id) + '</b> — ' + escHtml(r.customerName || '') + '<br><span class="mut">' + contact + (contact ? ' · ' : '') + age + '</span>' + rem + txt + '<div style="margin-top:6px">' + S.total + ': <b>' + moneyFmt(r.total || 0) + '</b> · ' + S.depositDue + ': <b class="st">' + moneyFmt(r.depositDue || 0) + '</b></div><div class="row" style="margin-top:8px">' + btn + txtBtn + (r.customerPhone ? ' ' + relayBtn125('cart', r.id, DISP125.en) : '') + '</div></div>';
-    }).join('');
-    // v129: archived section — separate from live carts and from the
-    // deposits-waiting total. No remind/copy-text buttons here: an
-    // archived cart gets no reminder channel, only revive.
-    if (archived129.length) {
-      h += '<div class="card"><b>🗄️ ' + S.archivedTitle + ':</b> ' + S.archivedTpl.replace('{n}', d.archivedCount || archived129.length) + '<br><span class="mut">' + S.archivedNote + '</span> <button class="ghost" onclick="cleanupArchivedCarts()">🧹 Delete all archived</button></div>';
-      h += archived129.map(r => {
-        const contact = [r.customerEmail, r.customerPhone].filter(Boolean).map(escHtml).join(' • ');
-        const age = r.ageDays > 0 ? S.daysOldTpl.replace('{d}', r.ageDays) : S.today;
-        return '<div class="card"><b>' + escHtml(r.id) + '</b> — ' + escHtml(r.customerName || '') + ' <span class="pill" style="background:#6b6762">archived</span><br><span class="mut">' + contact + (contact ? ' · ' : '') + age + (r.archivedAt ? ' · ' + S.archivedOn + ' ' + escHtml(String(r.archivedAt).slice(0, 10)) : '') + '</span><div style="margin-top:6px">' + S.total + ': <b>' + moneyFmt(r.total || 0) + '</b></div><div class="row" style="margin-top:8px"><button class="black" onclick="cartRescueUnarchive(\'' + r.id + '\')">' + S.unarchive + '</button> <button class="ghost" onclick="delCart(\'' + r.id + '\')>Delete</button> <a href="' + escHtml(r.link || '') + '" target="_blank" rel="noopener">' + S.openLink + '</a></div></div>';
-      }).join('');
-    }
-    host.innerHTML = h;
-  } catch (e) { host.innerHTML = '<p class="mut">' + S.couldNot + '</p>'; }
-}
+// v133 follow-up: the standalone Cart rescue LIST renderer that
+// lived here is REMOVED — Cart rescue merged into the main Carts
+// list (loadAdminCarts carries its payload, stamps and actions).
+// The rescue ACTION functions below survive unchanged and now
+// refresh the merged list.
 async function cartRescueUnarchive(id){
   try {
     await api('/api/admin/carts/' + id + '/unarchive', { method: 'POST', body: '{}' });
-    loadAdminCartRescue();
     if (typeof loadAdminCarts === 'function') loadAdminCarts();
   } catch (e) { alert(e.message); }
 }
@@ -4776,7 +4743,7 @@ async function cartRescueRemind(id){
   try {
     const d = await api('/api/admin/carts/' + id + '/remind', { method: 'POST', body: '{}' });
     if (d.automation && !d.automation.sent) alert(S.notSent + (d.automation.reason || 'not configured'));
-    loadAdminCartRescue();
+    loadAdminCarts();
   } catch (e) { alert(e.message); }
 }
 // v110: copy the ready text reminder for a phone-only cart. The text
@@ -4796,7 +4763,7 @@ async function cartRescueText(id){
   try { await api('/api/admin/carts/' + id + '/remind-text', { method: 'POST', body: '{}' }); }
   catch (e) { alert(e.message); return; }
   alert(copied ? S.copied : S.copyFailed);
-  loadAdminCartRescue();
+  loadAdminCarts();
 }
 // ---------- v118: Clientes / CRM (admin) ----------
 // The permanent customer layer (Gabriel, 2026-11-22): every customer by
@@ -5060,6 +5027,17 @@ async function loadAdminCarts(){
   try{
     const d=await api('/api/admin/carts');
     if(!(d.carts||[]).length){ box.innerHTML=''; return; }
+    // v133 follow-up: CART RESCUE IS MERGED INTO THIS LIST (Gabriel:
+    // "fusionarlos en la principal"). The rescue payload (contact
+    // channels, reminded/texted stamps, the server-built text
+    // reminder) rides along by cart id, and every open cart card
+    // below carries the rescue actions (Remind / Copy text / relay)
+    // next to its Builder outputs and delete — one list, all
+    // actions. The separate Cart rescue section is gone; its
+    // endpoints and action functions (cartRescueRemind/Text/
+    // Unarchive) are unchanged and now refresh THIS list.
+    let rescueById={};
+    try{ const rd=await api('/api/admin/cart-rescue'); (rd.carts||[]).forEach(function(r){ rescueById[r.id]=r; }); cartRescueRowsCache=rd.carts||[]; }catch(e2){}
     // v90: PROPUESTAS DORMIDAS VISIBLES Y ACCIONABLES — un carrito
     // 'open' es una propuesta enviada que nunca dejó depósito (las
     // dormidas de Gabriel: $1,390 parados en 4 propuestas). Todo sale
@@ -5086,15 +5064,21 @@ async function loadAdminCarts(){
       const stale90=open90.filter(function(c){ return ageDays90(c)>=7; }).length;
       head90='<div class="card adm-dormant"><b>💤 Dormant proposals — no deposit yet:</b> <span class="adm-dormant-num">'+open90.length+'</span> waiting · <b>'+moneyFmt(depSum90)+'</b> in deposits to collect <span class="mut">('+moneyFmt(totSum90)+' in open work'+(stale90?' · '+stale90+' stale (7d+)':'')+')</span><br><span class="mut">Open proposals sort first below, oldest on top — follow up top-down.</span></div>';
     }
+    const arch90=d.carts.filter(function(c){ return c.status==='archived'; });
+    let archHead90='';
+    if(arch90.length){ const S108b=ADM108[menuLang()]||ADM108.en; archHead90='<div class="card"><b>🗄️ '+S108b.archivedTitle+':</b> '+S108b.archivedTpl.replace('{n}', arch90.length)+'<br><span class="mut">'+S108b.archivedNote+'</span> <button type="button" class="ghost" onclick="cleanupArchivedCarts()">🧹 Delete all archived</button></div>'; }
     const rank90=function(c){ return c.status==='open'?0:(c.status==='paid'?1:2); };
     const sorted90=d.carts.slice().sort(function(a,b){ const r90=rank90(a)-rank90(b); return r90!==0?r90:(rank90(a)===0?ageDays90(b)-ageDays90(a):0); });
-    box.innerHTML=head90+sorted90.map(function(c){
+    box.innerHTML=head90+archHead90+sorted90.map(function(c){
       const items=(c.items||[]).map(function(it){ return escHtml(it.name)+' ×'+it.qty; }).join(' + ');
       const badge=c.status==='paid'?'<span class="pill" style="background:#1a7f37">paid → '+(c.requestId||'')+'</span>':(c.status==='cancelled'?'<span class="pill" style="background:#6b6762">cancelled</span>':(c.status==='archived'?'<span class="pill" style="background:#6b6762">archived</span>':'<span class="pill" style="background:#b26a00">open</span>'));
       const age90=c.status==='open'?ageDays90(c):0;
       const stalePill90=(c.status==='open'&&age90>=7)?' <span class="pill adm-stale">⏰ STALE · '+age90+'d waiting</span>':'';
       const dormLine90=c.status==='open'?'<br><span class="adm-age">⏳ Waiting '+(age90===0?'since today':(age90===1?'1 day':age90+' days'))+' — '+((c.payFull||c.payFullEffective)?'full payment to book <b>':'deposit to book <b>')+moneyFmt(depFor90(c.listTotal,c))+'</b>'+(Math.abs(depFor90(c.memberTotal,c)-depFor90(c.listTotal,c))>=0.01?' · member '+moneyFmt(depFor90(c.memberTotal,c)):'')+'</span>':'';
-      return '<div class="card"><b>'+c.id+'</b> '+badge+stalePill90+'<br><span class="mut">'+items+'</span><br>Total <b>'+moneyFmt(c.listTotal)+'</b> • member '+moneyFmt(c.memberTotal)+dormLine90+(c.customerName?' • for '+escHtml(c.customerName):'')+(c.payState?'<br><span class="mut">💰 Deposit '+moneyFmt(c.payState.deposit)+' in (40%) · balance '+moneyFmt(c.payState.balance)+(c.payState.balancePaid?' PAID ✓':' due at completion')+'</span>'+(c.payState.adjustments&&c.payState.adjustments.length?'<br><span class="mut">🧾 '+c.payState.adjustments.map(function(a){ return (a.delta<0?'-':'+')+moneyFmt(Math.abs(a.delta))+(a.note?' — '+escHtml(a.note):''); }).join(' · ')+'</span>':''):'')+'<div style="margin-top:8px"><button type="button" class="ghost" onclick="copyCartLink(\''+c.id+'\')">Copy link</button>'+(c.status==='open'?' <button type="button" class="ghost" onclick="editCart(\''+c.id+'\')">Edit</button>':'')+(c.payState&&!c.payState.balancePaid?' <button type="button" class="ghost" onclick="adjustCartBalance(\''+c.id+'\')">Adjust balance</button> <button type="button" class="ghost" onclick="addCartTravel(\''+c.id+'\')">+ Travel $25</button>':'')+' <a href="'+c.link+'" target="_blank" rel="noopener">Open</a>'+(c.status==='archived'?' <button type="button" class="ghost" onclick="cartRescueUnarchive(\''+c.id+'\')">Unarchive / revive</button>':'')+(c.status==='open'?' <button type="button" class="ghost" onclick="cancelCart(\''+c.id+'\')">Cancel cart</button>':'')+(c.status!=='paid'?' <button type="button" class="ghost" onclick="delCart(\''+c.id+'\')>Delete</button>':'')+'</div>'
+      const rsc90=(c.status==='open'&&rescueById[c.id])?rescueById[c.id]:null;
+      const rscStamps90=rsc90?((rsc90.remindedAt?'<br><span class="mut">📧 Reminder sent'+(rsc90.manualReminders?' ('+rsc90.manualReminders+' by hand)':'')+'</span>':'')+(rsc90.textedAt?'<br><span class="mut">💬 Texted · '+escHtml(String(rsc90.textedAt).slice(0,10))+(rsc90.manualTexts?' · ×'+rsc90.manualTexts:'')+'</span>':'')):'';
+      const rscBtns90=rsc90?' '+(rsc90.customerEmail?'<button type="button" class="black" onclick="cartRescueRemind(\''+c.id+'\')">Remind</button>':'<button type="button" class="ghost" disabled title="No email on file">Remind</button>')+' '+(rsc90.customerPhone?'<button type="button" class="ghost" onclick="cartRescueText(\''+c.id+'\')">Copy text</button>':'<button type="button" class="ghost" disabled title="No phone on file">Copy text</button>')+(rsc90.customerPhone?' '+relayBtn125('cart', c.id, DISP125.en):''):'';
+      return '<div class="card"><b>'+c.id+'</b> '+badge+stalePill90+'<br><span class="mut">'+items+'</span><br>Total <b>'+moneyFmt(c.listTotal)+'</b> • member '+moneyFmt(c.memberTotal)+dormLine90+rscStamps90+(c.customerName?' • for '+escHtml(c.customerName):'')+(c.payState?'<br><span class="mut">💰 Deposit '+moneyFmt(c.payState.deposit)+' in (40%) · balance '+moneyFmt(c.payState.balance)+(c.payState.balancePaid?' PAID ✓':' due at completion')+'</span>'+(c.payState.adjustments&&c.payState.adjustments.length?'<br><span class="mut">🧾 '+c.payState.adjustments.map(function(a){ return (a.delta<0?'-':'+')+moneyFmt(Math.abs(a.delta))+(a.note?' — '+escHtml(a.note):''); }).join(' · ')+'</span>':''):'')+'<div style="margin-top:8px"><button type="button" class="ghost" onclick="copyCartLink(\''+c.id+'\')">Copy link</button>'+(c.status==='open'?' <button type="button" class="ghost" onclick="editCart(\''+c.id+'\')">Edit</button>':'')+(c.payState&&!c.payState.balancePaid?' <button type="button" class="ghost" onclick="adjustCartBalance(\''+c.id+'\')">Adjust balance</button> <button type="button" class="ghost" onclick="addCartTravel(\''+c.id+'\')">+ Travel $25</button>':'')+' <a href="'+c.link+'" target="_blank" rel="noopener">Open</a>'+(c.status==='archived'?' <button type="button" class="ghost" onclick="cartRescueUnarchive(\''+c.id+'\')">Unarchive / revive</button>':'')+(c.status==='open'?' <button type="button" class="ghost" onclick="cancelCart(\''+c.id+'\')">Cancel cart</button>':'')+(c.status!=='paid'?' <button type="button" class="ghost" onclick="delCart(\''+c.id+'\')>Delete</button>':'')+rscBtns90+'</div>'
       +(c.status!=='cancelled'?'<div style="margin-top:8px;border-top:1px dashed var(--line);padding-top:8px"><span class="mut">📄 Create from this cart:</span> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'view\')">Solo view</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'estimate\')">Estimate</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'invoice-view\')">Crear invoice — solo ver</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'invoice-paypal\')">Crear invoice PayPal</button> <button type="button" class="ghost" onclick="cartDocAct(\''+c.id+'\',\'invoice-stripe\')">Crear invoice Stripe</button>'+((c.documents&&c.documents.length)?'<br><span class="mut">Documents from this cart: '+c.documents.map(function(dc){ return escHtml(dc.kind)+(dc.mode?' ('+escHtml(dc.mode)+')':'')+' '+escHtml(dc.id); }).join(' · ')+'</span>':'')+'</div>':'')+'</div>';
     }).join('');
   }catch(e){ box.innerHTML=''; }
@@ -5725,7 +5709,10 @@ function woOffersHtml125(wo, S, side){
   const offs = wo.offers || [];
   if (offs.length) x += '<div class="mut" style="margin-bottom:4px"><b>' + S.offersTitle + ':</b> ' + offs.map(function(o){ return escHtml(o.workerName) + ' — ' + ((S.offSt || {})[o.status] || o.status) + (o.payOffer ? ' · $' + Number(o.payOffer).toFixed(2) : ''); }).join(' · ') + '</div>';
   if (wo.linkedJobId) {
-    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="pill">' + S.jobLinked + ' ' + escHtml(wo.linkedJobId) + '</span>'
+    // v133 follow-up WO↔TECH SYNC: the tech's live state on the linked
+    // job (projected server-side from the SAME job record — pubWorkOrder
+    // reads it at serve time, so this line can never go stale).
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="pill">' + S.jobLinked + ' ' + escHtml(wo.linkedJobId) + '</span>' + (wo.jobStatus ? '<span class="mut">Tech: <b>' + escHtml(wo.jobStatus) + '</b>' + (wo.jobPhotosReceived ? ' · 📸 BEFORE + AFTER in ✓' : '') + '</span>' : '')
       + '<button type="button" class="ghost" onclick="jobLink125(\'tech\',\'' + wo.linkedJobId + '\',\'' + side + '\')">' + S.techLink + '</button>'
       + '<button type="button" class="ghost" onclick="jobLink125(\'track\',\'' + wo.linkedJobId + '\',\'' + side + '\')">' + S.trackLink + '</button>'
       + (side === 'admin' ? '<button type="button" class="ghost" onclick="revokeTrack125(\'' + wo.linkedJobId + '\')">' + S.revokeTrack + '</button>' : '')
@@ -6264,13 +6251,11 @@ function setAdminJobView(v){ adminJobView = v; loadAdminJobs(); }
 async function delCart(idv){
   if (!await appConfirm('Delete cart ' + idv + ' for good? This is your clean-up \u2014 the record is removed, not archived.')) return;
   try { await api('/api/admin/carts/' + idv, { method: 'DELETE' }); } catch (e) { alert(e.message); }
-  if (typeof loadAdminCartRescue === 'function') loadAdminCartRescue();
   if (typeof loadAdminCarts === 'function') loadAdminCarts();
 }
 async function cleanupArchivedCarts(){
   if (!await appConfirm('Delete ALL archived carts for good? Open and paid carts are not touched.')) return;
   try { const d = await api('/api/admin/carts/cleanup-archived', { method: 'POST' }); alert('Deleted ' + d.deleted + ' archived cart(s).'); } catch (e) { alert(e.message); }
-  if (typeof loadAdminCartRescue === 'function') loadAdminCartRescue();
   if (typeof loadAdminCarts === 'function') loadAdminCarts();
 }
 // ---------- v132: Builder \u2014 draft a cart from a pasted descripci\u00f3n ----------
@@ -6306,37 +6291,21 @@ async function createCartFromParsed(){
 
 async function delJob(idv){ if(!await appConfirm('Cancel job '+idv+'? Workers will no longer see it.')) return; await api('/api/jobs/'+idv,{method:'DELETE'}); const jobsDel = await loadAdminJobs(); loadCalendar(); loadAdminMap(jobsDel); }
 async function delWorker(idv, name){ if(!await appConfirm('Delete worker '+(name||idv)+'? This removes their account for good. Any job they claimed goes back to Open.')) return; await api('/api/workers/'+idv,{method:'DELETE'}); loadAdminWorkers(); const jobsDelW = await loadAdminJobs(); loadAdminCaptains(); loadAdminMap(jobsDelW); }
-// ---------- Dispatch picker (v41) ----------
-// For the service typed in the Create-a-job card, the server ranks the
-// ACTIVE workers by their effective level + tools in that job's trade.
-// Display + sort only — Gabriel picks; nothing auto-dispatches. Picking a
-// worker makes it a DIRECT offer (silent): he alone is alerted in-app and
-// by email. A paused worker triggers a clear warning, never a hard block.
-let jCandCache = [];
-let jCandTimer = null;
-async function refreshJobCandidates(){
-  const svcEl = document.getElementById('jService'); const sel = document.getElementById('jWorker'); const box = document.getElementById('jCand');
-  if (!svcEl || !sel || !box || !me || me.role !== 'admin') return;
-  const svc = svcEl.value.trim();
-  if (!svc) { box.textContent = 'Escribe el servicio arriba y aquí salen los mejores para ese oficio. / Type the service above — best matches for that trade show here.'; return; }
-  let d = null;
-  try { d = await api('/api/admin/worker-candidates?service=' + encodeURIComponent(svc)); } catch (e) { return; }
-  jCandCache = d.candidates || [];
-  const prev = sel.value;
-  sel.innerHTML = '<option value="">— Open board (todos) —</option>' + jCandCache.map(function(c){ return '<option value="' + c.id + '">' + escHtml(c.name) + ' — ★' + (c.level != null ? c.level : '—') + (c.tools ? ' 🔧' : '') + (c.paused ? ' ⏸ EN PAUSA' : '') + '</option>'; }).join('');
-  if (prev && jCandCache.some(function(c){ return c.id === prev; })) sel.value = prev;
-  const tradeName = TRADE_NAMES_CLIENT[d.trade] || d.trade;
-  box.innerHTML = '<b>Oficio / Trade: ' + escHtml(tradeName) + '</b><br>' + (jCandCache.map(function(c){
-    const dice = (c.verified != null && c.selfLevel != null && c.verified !== c.selfLevel) ? ' (dice ' + c.selfLevel + ' · verificado ' + c.verified + ')' : (c.verified != null ? ' (verificado ✓)' : '');
-    return '★' + (c.level != null ? c.level : '—') + (c.tools ? ' 🔧' : '') + dice + ' — ' + escHtml(c.name) + (c.city ? ' (' + escHtml(c.city) + ')' : '') + (c.paused ? ' <b>⏸ EN PAUSA</b>' : '');
-  }).join('<br>') || 'Sin trabajadores activos todavía.');
-}
-function queueJobCandidates(){ if (jCandTimer) clearTimeout(jCandTimer); jCandTimer = setTimeout(refreshJobCandidates, 350); }
-// v125 (live margin panel, GABRIEL'S formula — not Gemini's): Net =
-// Customer Price − Worker Pay − Stripe fee (2.9% of price + $0.30) −
-// Captain override (5% of price; $0 on $75 flat services and
-// junk/hauling — the panel's checkbox). Below Gabriel's 20% floor the
-// panel flags in brand red #e42535.
+// ---------- v133 follow-up: "Create a job" RETIRED (Gabriel, 2026-12-24) ----------
+// The separate Create-a-job board panel (v41 dispatch picker +
+// createJob + the live margin panel UI) is GONE: job creation now
+// lives ONLY in the Work Orders section (the v125 create form,
+// createAdminWo125), and the tech lands on the job through the WO
+// offer/assign flow. The /api/jobs POST endpoint and the Jobs list
+// are untouched — existing board jobs keep their lifecycle. The
+// /api/admin/worker-candidates endpoint stays as an ops API (v133
+// Q4 rule). What survives here is the margin FORMULA itself:
+// v125 (GABRIEL'S formula — not Gemini's): Net = Customer Price −
+// Worker Pay − Stripe fee (2.9% of price + $0.30) − Captain override
+// (5% of price; $0 on $75 flat services and junk/hauling). Below
+// Gabriel's 20% floor it flags. The formula stays as the canonical
+// client-side statement of the rule (suite-verified) for any panel
+// that needs it; the retired panel's paint/wire code went with it.
 function ghsMarginPanel125(price, pay, noOverride){
   const p = Number(price) || 0, w = Number(pay) || 0;
   const r2 = function (n) { return Math.round(n * 100) / 100; };
@@ -6345,35 +6314,6 @@ function ghsMarginPanel125(price, pay, noOverride){
   const net = r2(p - w - stripeFee - captainOverride);
   const pct = p > 0 ? Math.round((net / p) * 1000) / 10 : 0;
   return { price: p, pay: w, stripeFee, captainOverride, net, pct, belowFloor: p > 0 && pct < 20 };
-}
-function paintMarginPanel125(){
-  const priceEl = document.getElementById('jCustPrice'), payEl = document.getElementById('jPay'), out = document.getElementById('jMarginOut'), panel = document.getElementById('jMarginPanel'), chk = document.getElementById('jNoOverride');
-  if (!priceEl || !payEl || !out) return;
-  const m = ghsMarginPanel125(priceEl.value, payEl.value, !!(chk && chk.checked));
-  if (!(m.price > 0)) { out.textContent = 'Enter a customer price and a pay offer.'; out.style.color = ''; if (panel) panel.style.borderColor = '#33333b'; return; }
-  out.innerHTML = 'Net <b>$' + m.net.toFixed(2) + '</b> · margin <b>' + m.pct.toFixed(1) + '%</b> <span class="mut">(Stripe $' + m.stripeFee.toFixed(2) + ' · captain $' + m.captainOverride.toFixed(2) + ')</span>' + (m.belowFloor ? ' <b>⚠ BELOW the 20% floor</b>' : '');
-  out.style.color = m.belowFloor ? '#e42535' : '';
-  if (panel) panel.style.borderColor = m.belowFloor ? '#e42535' : '#2fbf71';
-}
-function wireMarginPanel125(){
-  ['jPay', 'jCustPrice', 'jNoOverride'].forEach(function (id) { const el = document.getElementById(id); if (el && !el.dataset.mw125) { el.dataset.mw125 = '1'; el.addEventListener('input', paintMarginPanel125); el.addEventListener('change', paintMarginPanel125); } });
-  paintMarginPanel125();
-}
-async function createJob(){
-  const wid = (document.getElementById('jWorker') || {}).value || '';
-  const body = {service:document.getElementById('jService').value, city:document.getElementById('jCity').value, when:document.getElementById('jWhen').value, schedDate:document.getElementById('jSchedDate').value, schedTime:document.getElementById('jSchedTime').value, description:document.getElementById('jDesc').value, payOffer:document.getElementById('jPay').value, customerPrice:document.getElementById('jCustPrice').value, customerName:document.getElementById('jName').value, customerPhone:document.getElementById('jPhone').value, address:document.getElementById('jAddr').value, notes:document.getElementById('jNotes').value};
-  // v80.7 (form fix): the pay placeholder is an EXAMPLE, not a value — an
-  // empty/invalid pay field must never post; the server also 400s it.
-  const payNum = Number(body.payOffer);
-  if (!body.payOffer || !payNum || payNum <= 0) { document.getElementById('jMsg').textContent = '⚠️ Falta el pago al trabajador (pay offer) — el ejemplo no es un valor. / Worker pay is required — the example is not a value.'; return; }
-  if (wid) {
-    const cand = jCandCache.find(function(c){ return c.id === wid; });
-    if (cand && cand.paused && !await appConfirm('⚠️ ' + cand.name + ' está EN PAUSA (él mismo se puso no disponible).\n\n¿Ofrecerle el trabajo de todos modos? / He is PAUSED — offer anyway?')) return;
-    body.assignedWorkerId = wid; body.silent = true; // direct offer: only he is alerted (in-app + email)
-  }
-  try{ await api('/api/jobs',{method:'POST', body:JSON.stringify(body)});
-    document.getElementById('jMsg').textContent = wid ? 'Job offered directly to the selected worker.' : 'Job posted. Active workers can claim it now.'; document.getElementById('jSchedDate').value=''; document.getElementById('jSchedTime').value=''; const jobsNew = await loadAdminJobs(); loadCalendar(); loadAdminMap(jobsNew);
-  }catch(e){ document.getElementById('jMsg').textContent=e.message; }
 }
 // v63: reopen at the technician door on devices that entered as one.
 // v80.10.1: __ghsBootBounce marks a boot that THIS snippet bounced —

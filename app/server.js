@@ -9666,6 +9666,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     else return send(res, 404, { error: 'job not found' }); // v101 (BAJA-2): everyone else gets the missing-job answer — no existence oracle
     if (user && user.role === 'admin') { const parts = []; if (b.status) parts.push('status ' + b.status); if (b.infoReleased !== undefined) parts.push('infoReleased ' + !!b.infoReleased); if (b.reviewPublished !== undefined) parts.push('reviewPublished ' + !!b.reviewPublished); if (parts.length) audit(user, 'job.update', j.id, parts.join(' · ')); }
     noteJobStatusChange(j, prevJobStatus); // v81: every status move lands on the permanent timeline
+    syncWoFromJob(j, user); // v133 follow-up: a WO-linked job's Done/Closed lands on its work order in the same write
     if (j.status === 'Done — photos sent' && prevJobStatus !== 'Done — photos sent' && j.requestId) { const rq128 = db.requests.find(x => x.id === j.requestId); if (rq128 && rq128.payment && rq128.payment.status === 'paid') maybeAskGoogleReview(rq128); } // v128: paid first, closed now -> review ask
     save(); if (j.status !== prevJobStatus) emitJobStatus(j, prevJobStatus); if (j.status === 'Done — photos sent') { maybePayWorkerForJob(j); accrueCaptainOverride(j); accrueDispatcherCommission(j); } return send(res, 200, { job: publicJob(j, user) });
   }
@@ -9924,6 +9925,15 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     // (pubOffer strips it for that audience) — the Phase A wall holds.
     out.paymentType = wo.paymentType === 'cash' ? 'cash' : 'app';
     out.linkedJobId = wo.linkedJobId || '';
+    // v133 follow-up WO↔TECH SYNC (Gabriel, 2026-12-24): the tech's
+    // LIVE state is projected from the linked job record at serve
+    // time — the WO view can never show a stale copy, because there
+    // is no copy: status and the BEFORE/AFTER photo state are read
+    // off the one job the tech works. The photos themselves stay on
+    // the job (single source, no duplication into the WO payload).
+    out.jobStatus = '';
+    out.jobPhotosReceived = false;
+    if (wo.linkedJobId) { const lj = (db.jobs || []).find(x => x.id === wo.linkedJobId); if (lj) { out.jobStatus = lj.status || ''; out.jobPhotosReceived = !!lj.photosReceived; } }
     out.offeredBy = wo.offeredBy ? { kind: wo.offeredBy.kind, name: wo.offeredBy.name || '' } : null;
     out.offers = offersForWo(wo.id).map(o => pubOffer(o, forDispatcher ? 'dispatcher' : 'admin'));
     return out;
@@ -9969,6 +9979,28 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     wo.history.push({ status: next, by: actor.id, byName: actor.name || '', at: wo.updatedAt });
     audit(actor, 'workorder.status', wo.id, from + ' → ' + next + ' — ' + wo.title);
     return from;
+  }
+  // v133 follow-up WO↔TECH SYNC (Gabriel, 2026-12-24): "el área de
+  // work orders tiene que estar sincronizada con los técnicos." The
+  // job a tech works IS the work order's execution record (born from
+  // it in createJobFromWorkOrder, linked both ways). Before this
+  // mirror, the WO never heard about the tech's finish: the job
+  // could be Done and Closed while the WO sat at 'en_curso' until a
+  // human moved it by hand — two views of one job, drifting apart.
+  // Now the two terminal job states advance the WO through
+  // setWorkOrderStatus (history + audit under the actor who caused
+  // it): job Done (BEFORE+AFTER photos in) → WO 'hecha'; job closed
+  // out → WO 'cerrada'. One-way by design: the hand-moved pipeline
+  // states (nueva/asignada/en_curso) are never overwritten from the
+  // job side, and a WO already at/past the mirror point is left
+  // alone. The live mid-states (On my way / Arrived) ride the
+  // pubWorkOrder projection above instead of a stored copy.
+  function syncWoFromJob(j, actor) {
+    if (!j || !j.workOrderId) return;
+    const wo = workOrdersOf().find(x => x.id === j.workOrderId);
+    if (!wo) return;
+    if (j.status === 'Done — photos sent' && ['nueva', 'asignada', 'en_curso'].includes(wo.status)) setWorkOrderStatus(wo, 'hecha', actor);
+    if (j.status === 'Closed' && wo.status !== 'cerrada') setWorkOrderStatus(wo, 'cerrada', actor);
   }
 
   // ---------- v125 DISPATCH (Part 1: the role, the wall, the controls) ----------
