@@ -5813,6 +5813,15 @@ function woCardHtml125(wo, S, side) {
   // the job"). Admin side only, same audience as the share link.
   if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="document.getElementById(\'wophin-' + wo.id + '\').click()">📷 Add job photos (' + ((wo.photos || []).length) + '/6)</button><input id="wophin-' + wo.id + '" type="file" accept="image/*" multiple style="display:none" onchange="woPhotosAdd125(\'' + wo.id + '\',this)">'
     + ((wo.photos || []).length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + wo.photos.map(function(u){ return '<img src="' + u + '" alt="" style="width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #2a2a31">'; }).join('') + '</div>' : '') + '</div>';
+  // v139.2: Gabriel edits the SITE fields of an existing WO right on
+  // its card (address / city / date) — the create form was the only
+  // place they could be set, so an estimate-born WO with no address
+  // was stuck unmeasurable and its worker page showed no site.
+  if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="toggleWoEdit125(\'' + wo.id + '\')">✏️ Edit site & date</button>'
+    + '<div id="woedit-' + wo.id + '" style="display:none;margin-top:6px">'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="woea-' + wo.id + '" placeholder="Site address" value="' + escHtml(wo.address || '') + '" style="flex:2;min-width:180px"><input id="woec-' + wo.id + '" placeholder="City" value="' + escHtml(wo.city || '') + '" style="flex:1;min-width:110px"><input id="woed-' + wo.id + '" type="date" value="' + escHtml(wo.dueDate || '') + '" style="flex:1;min-width:140px"></div>'
+    + '<div style="margin-top:6px"><button type="button" class="black" onclick="saveWoEdit125(\'' + wo.id + '\')">Save site & date</button> <span class="mut" id="woemsg-' + wo.id + '"></span></div>'
+    + '</div></div>';
   if (side === 'dispatch') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="escalate125(\'wo\',\'' + wo.id + '\')">' + S.escBtn + '</button></div>';
   x += '<div id="womap-' + side + '-' + wo.id + '" style="display:none;margin-top:8px"></div>';
   return x + '</div>';
@@ -5911,6 +5920,21 @@ async function woPhotosAdd125(woId, input){
   if (!urls.length) { alert('No photos could be read'); return; }
   try { await api('/api/admin/work-orders/' + woId + '/photos', { method: 'POST', body: JSON.stringify({ photos: urls }) }); loadAdminWorkOrders125(); }
   catch (e) { alert(e.message || 'failed'); }
+}
+// v139.2: the WO site editor (admin cards) — prefilled with the WO's
+// current address / city / date; saves through the admin PATCH (the
+// server cleans + re-geocodes) and the card re-renders fresh.
+function toggleWoEdit125(woId){
+  const box = document.getElementById('woedit-' + woId); if (!box) return;
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+async function saveWoEdit125(woId){
+  const g = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const msg = document.getElementById('woemsg-' + woId);
+  try {
+    await api('/api/admin/work-orders/' + woId, { method: 'PATCH', body: JSON.stringify({ address: g('woea-' + woId), city: g('woec-' + woId), dueDate: g('woed-' + woId) }) });
+    loadAdminWorkOrders125();
+  } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
 }
 // ---------- v125 Part 6 (client): "Send it to Gabriel" + the books ----------
 // One tap on any dispatcher surface escalates the case; the server

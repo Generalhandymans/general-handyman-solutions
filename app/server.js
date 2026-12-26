@@ -10720,6 +10720,28 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     if (!wo) return send(res, 404, { error: 'work order not found' });
     const b = await readBody(req);
     if (b.paymentType === 'cash' || b.paymentType === 'app') { wo.paymentType = b.paymentType; audit(user, 'workorder.payment_type', wo.id, 'payment type -> ' + wo.paymentType); }
+    // v139.2: Gabriel edits the SITE fields of an existing WO — the
+    // create form was the only place address/city/dueDate could be
+    // set, so an estimate-born WO born without them (Steve's
+    // WO-DA4614) was stuck: no site on its worker page and "cannot
+    // be offered" forever. Same cleaning as createWorkOrder
+    // (cleanText 300/80, cleanDate). A site change clears the cached
+    // pin and re-geocodes through the same workOrderCoords the
+    // create path uses; a failed geocode never blocks the edit —
+    // the fields save and the WO honestly stays unmeasured
+    // (offerable:false) until the address resolves.
+    if (b.address !== undefined || b.city !== undefined || b.dueDate !== undefined) {
+      const changed1392 = [];
+      let siteMoved1392 = false;
+      if (b.address !== undefined) { const na = cleanText(b.address, 300); if (na !== (wo.address || '')) { wo.address = na; changed1392.push('address'); siteMoved1392 = true; } }
+      if (b.city !== undefined) { const nc = cleanText(b.city, 80); if (nc !== (wo.city || '')) { wo.city = nc; changed1392.push('city'); siteMoved1392 = true; } }
+      if (b.dueDate !== undefined) { const nd = cleanDate(b.dueDate); if (nd !== (wo.dueDate || '')) { wo.dueDate = nd; changed1392.push('dueDate'); } }
+      if (changed1392.length) {
+        if (siteMoved1392) { wo.lat = null; wo.lng = null; await workOrderCoords(wo); }
+        wo.updatedAt = new Date().toISOString();
+        audit(user, 'workorder.update', wo.id, changed1392.join(' + ') + ' — ' + wo.title + (siteMoved1392 ? (wo.lat != null ? ' — site geocoded' : ' — NO site coordinates: cannot be offered') : ''));
+      }
+    }
     if (b.dispatcherId !== undefined) {
       const nd = String(b.dispatcherId || '');
       if (nd) { const d = db.users.find(u => u.id === nd && u.role === 'dispatcher'); if (!d) return send(res, 400, { error: 'unknown dispatcher' }); }
