@@ -5808,6 +5808,9 @@ function woCardHtml125(wo, S, side) {
   // the public /work/<token> brief link for this WO. Admin side only:
   // the token rides the admin projection, never the dispatcher's.
   if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="woShareLink125(\'' + wo.id + '\')">🔗 ' + (wo.workerLink ? 'Copy worker link' : 'Get worker link') + '</button>' + (wo.workerLink ? ' <span class="mut" style="word-break:break-all">' + escHtml(wo.workerLink) + '</span>' : '') + '</div>';
+  // v140: the worker-page acceptance, on Gabriel's card — who took
+  // the job from the link, and when (his browser's local time).
+  if (side === 'admin' && wo.acceptedBy && wo.acceptedBy.name) x += '<div style="margin-top:6px;color:#7ee2a0;font-weight:600">✅ Accepted by ' + escHtml(wo.acceptedBy.name) + (wo.acceptedAt ? ' · ' + escHtml(new Date(wo.acceptedAt).toLocaleString()) : '') + (wo.acceptedBy.phone ? ' · ' + escHtml(wo.acceptedBy.phone) : '') + '</div>';
   // v139.1: the client's job reference photos — Gabriel attaches them
   // here (they ride the WO and render on the worker page as "Photos of
   // the job"). Admin side only, same audience as the share link.

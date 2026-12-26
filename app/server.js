@@ -347,7 +347,8 @@ function publicCredTarget(p) {
   if (m) return { kind: 'track', id: m[1] };
   // v139: the WORKER work-order share link is a public credential too —
   // unresolved tokens count against the same miss budget.
-  m = p.match(/^\/work\/([\w-]+)$/);
+  // v140: the accept POST rides the same credential family.
+  m = p.match(/^\/work\/([\w-]+)(?:\/accept)?$/);
   if (m) return { kind: 'work', id: m[1] };
   return null;
 }
@@ -10387,6 +10388,10 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     // Gabriel is the one who hands it out. The dispatcher projection
     // never carries the token.
     if (!forDispatcher) { out.shareToken = wo.shareToken || ''; out.workerLink = wo.shareToken ? appBase() + '/work/' + wo.shareToken : ''; }
+    // v140: the worker-page acceptance rides the ADMIN projection
+    // only (Gabriel's card shows who took the job and when; the
+    // dispatcher projection is unchanged).
+    if (!forDispatcher) { out.acceptedBy = wo.acceptedBy ? { name: wo.acceptedBy.name || '', phone: wo.acceptedBy.phone || '', techId: wo.acceptedBy.techId || '' } : null; out.acceptedAt = wo.acceptedAt || ''; }
     // v139.4: Gabriel's per-step TECHNICAL details + the materials
     // note ride the ADMIN projection only (his card editor fills
     // them; the dispatcher never edits them, his side is untouched).
@@ -11629,8 +11634,10 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     return send(res, 200, trackPageHtml(trackPageMatch[1]));
   }
   // ---------- v139: the public WORKER work-order page ----------
-  // GET /work/<token> — READ-ONLY, no login, no session of any kind
-  // required (and no tech-session guard: the worker IS the audience).
+  // GET /work/<token> — no login required (and no tech-session
+  // guard: the worker IS the audience). v140 adds the ONE write the
+  // page can make: the accept POST (below) — the brief itself stays
+  // exactly the v139 field set.
   // Renders ONLY the sub-brief field set off the WO record: WO number,
   // title, site address, scrubbed scope, scheduled date, on-site
   // contact NAME, the worker's own pay, photo requirements and the
@@ -11648,15 +11655,16 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   // estimate page — the real cap logo in the brand band, the WO number
   // + status as pills, section cards, the scope as a clean checklist,
   // the client's reference photos as tappable thumbnails, the pay card
-  // prominent, and the business line in the footer. Still server-
-  // rendered, READ-ONLY, no scripts, no forms — and the v139 field
+  // prominent, and the business line in the footer. Server-rendered
+  // (v140 adds the accept card + its one small script at the end) —
+  // and the v139 field
   // wall is untouched: no client name, price, totals, deposit, contact
   // channels or membership text can ride this page.
   function workOrderPageHtml(wo, view, langOverride) {
     const es = langOverride === 'es';
     const L = es
-      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Pasos para completar', reqNote: 'Todos los ítems son requeridos', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', materials: 'Materiales', teamNotes: 'Notas del Equipo', photosJobH: 'Fotos del trabajo', photosJobAlt: 'Foto del trabajo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
-      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'Steps to complete', reqNote: 'All items are required', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', materials: 'Materials', teamNotes: 'Team notes', photosJobH: 'Photos of the job', photosJobAlt: 'Job photo', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
+      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Pasos para completar', reqNote: 'Todos los ítems son requeridos', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', materials: 'Materiales', teamNotes: 'Notas del Equipo', photosJobH: 'Fotos del trabajo', photosJobAlt: 'Foto del trabajo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', acceptH: 'Acepta este trabajo', acceptBtn: '✅ Aceptar este trabajo', acceptRegBtn: '✅ Aceptar y registrarme', fName: 'Tu nombre', fPhone: 'Tu teléfono', fTrades: 'Tus oficios (opcional)', acceptedBy: 'Aceptado por', acceptNote: 'Al aceptar te registras con el Equipo — Gabriel revisa cada registro.', acceptErr: 'Escribe tu nombre y tu teléfono.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
+      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'Steps to complete', reqNote: 'All items are required', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', materials: 'Materials', teamNotes: 'Team notes', photosJobH: 'Photos of the job', photosJobAlt: 'Job photo', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', acceptH: 'Accept this job', acceptBtn: '✅ Accept this job', acceptRegBtn: '✅ Accept & register', fName: 'Your name', fPhone: 'Your phone', fTrades: 'Your trades (optional)', acceptedBy: 'Accepted by', acceptNote: 'Accepting registers you with the Team — Gabriel reviews every registration.', acceptErr: 'Please enter your name and phone.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
     const sc = woPublicScopeItems(wo.scope);
     const photos = (Array.isArray(wo.photos) ? wo.photos : []).filter(isPhotoDataUrl).slice(0, 6);
     const addrLine = [wo.address, wo.city].filter(Boolean).join(' · ');
@@ -11719,6 +11727,49 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
       + '<div style="margin-top:5px;line-height:1.5;color:#c9c4bc">' + L.photosBody + '</div></div>';
     if (wo.onsiteContact) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.contact + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(wo.onsiteContact) + '</div></div>';
     if (view.pay > 0) h += '<div style="background:#101013;border:2px solid #e42535;border-radius:14px;padding:16px;margin-top:12px"><div style="' + lbl + '">' + L.pay + '</div><div style="font-size:32px;font-weight:800;line-height:1.15">' + usd(view.pay) + '</div><div style="color:#a49d93;font-size:13px">' + (wo.paymentType === 'cash' ? L.payCash : L.payApp) + '</div></div>';
+    // ---------- v140: the ACCEPT card (Gabriel, 2026-12-26: "que
+    // acepte y se registre") ---------- the dispatch loop closes ON
+    // this page: the worker accepts the job right from the link, and
+    // a worker with no account registers in the same tap (the accept
+    // endpoint files his tech application, status 'review', in the
+    // same store as a /tecnico application). A worker WITH a tech
+    // session gets the one-tap button under his own identity. Once
+    // accepted, the card becomes the green confirmation — name + when
+    // — and no form ever renders again. The card carries ONLY the
+    // worker's own data (his name/phone are what HE types); the v139
+    // client-data wall is untouched. This is the page's first script:
+    // a single fetch POST to the accept endpoint, then a reload so
+    // the persisted state is what renders (the v139.5 lesson).
+    const acc140 = (wo.acceptedBy && wo.acceptedBy.name) ? wo.acceptedBy : null;
+    if (acc140) {
+      let whenAcc140 = '';
+      try { whenAcc140 = new Date(wo.acceptedAt).toLocaleString(es ? 'es-US' : 'en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { whenAcc140 = String(wo.acceptedAt || '').slice(0, 16).replace('T', ' '); }
+      h += '<div style="background:#0f2417;border:2px solid #2e7d46;border-radius:14px;padding:16px;margin-top:12px"><div style="font-size:19px;font-weight:800;color:#7ee2a0">✅ ' + L.acceptedBy + ' ' + escMail(acc140.name) + '</div>' + (whenAcc140 ? '<div style="color:#a9c7b2;font-size:13px;margin-top:3px">' + escMail(whenAcc140) + '</div>' : '') + '</div>';
+    } else {
+      const inp140 = 'width:100%;box-sizing:border-box;background:#101013;border:1px solid #3a3a41;border-radius:10px;color:#e8e8ea;padding:11px 12px;font-size:16px;margin-top:8px';
+      const btn140 = 'width:100%;background:#e42535;color:#fff;border:0;border-radius:999px;padding:13px;font-size:16px;font-weight:800;margin-top:12px;cursor:pointer';
+      h += '<div style="' + card + '"><div style="' + lbl + '">✅ ' + L.acceptH + '</div>';
+      if (view.sessionWorker) {
+        h += '<div style="margin-top:6px;line-height:1.5">' + escMail(view.sessionWorker.name) + '</div>'
+          + '<button type="button" id="woAccBtn140" style="' + btn140 + '">' + L.acceptBtn + '</button>';
+      } else {
+        h += '<input id="woAccName140" type="text" autocomplete="name" placeholder="' + L.fName + '" style="' + inp140 + '">'
+          + '<input id="woAccPhone140" type="tel" autocomplete="tel" placeholder="' + L.fPhone + '" style="' + inp140 + '">'
+          + '<input id="woAccTrades140" type="text" placeholder="' + L.fTrades + '" style="' + inp140 + '">'
+          + '<button type="button" id="woAccBtn140" style="' + btn140 + '">' + L.acceptRegBtn + '</button>'
+          + '<div style="color:#a49d93;font-size:13px;margin-top:8px;line-height:1.45">' + L.acceptNote + '</div>';
+      }
+      h += '<div id="woAccErr140" style="color:#ff9aa2;font-size:14px;margin-top:8px"></div></div>'
+        + '<script>(function(){var b=document.getElementById("woAccBtn140");if(!b)return;'
+        + 'b.addEventListener("click",function(){var e=document.getElementById("woAccErr140");var body={};var n=document.getElementById("woAccName140"),ph=document.getElementById("woAccPhone140"),tr=document.getElementById("woAccTrades140");'
+        + 'if(n)body.name=n.value;if(ph)body.phone=ph.value;if(tr)body.trades=tr.value;'
+        + 'if(n&&(!body.name||!body.phone)){if(e)e.textContent=' + JSON.stringify(L.acceptErr) + ';return;}'
+        + 'b.disabled=true;if(e)e.textContent="";'
+        + 'fetch(' + JSON.stringify('/work/' + wo.shareToken + '/accept') + ',{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})'
+        + '.then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{s:r.status,j:j};});})'
+        + '.then(function(x){if(x.s===200){location.reload();}else{b.disabled=false;if(e)e.textContent=(x.j&&x.j.error)||"Error";}})'
+        + '.catch(function(){b.disabled=false;if(e)e.textContent="Error";});});})();</' + 'script>';
+    }
     h += '<p style="color:#a49d93;font-size:13px;margin-top:16px;border-top:1px solid #2a2a31;padding-top:12px">' + L.questions + '</p></div>'
       + '<p style="text-align:center;color:#6d6d75;font-size:12px;margin-top:12px">General Handyman Solutions · (707) 862-3773</p></body></html>';
     return h;
@@ -11729,7 +11780,62 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     if (!wo) return send(res, 404, workGoneHtml());
     let whenText = wo.dueDate ? wo.dueDate + (wo.dueTime ? ' · ' + wo.dueTime : '') : '';
     if (wo.linkedJobId) { const lj = (db.jobs || []).find(x => x.id === wo.linkedJobId); if (lj && lj.schedDate) whenText = lj.schedDate + (lj.schedTime ? ' · ' + lj.schedTime : ''); }
-    return send(res, 200, workOrderPageHtml(wo, { pay: woWorkerPay(wo), whenText }, url.searchParams.get('lang')));
+    // v140: a visitor carrying a WORKER session sees the one-tap
+    // accept under his own identity; everyone else gets the
+    // accept-&-register form. The identity rides the view only —
+    // never rendered for anyone but the session's own worker.
+    return send(res, 200, workOrderPageHtml(wo, { pay: woWorkerPay(wo), whenText, sessionWorker: (user && user.role === 'worker') ? { name: user.name || '' } : null }, url.searchParams.get('lang')));
+  }
+  // ---------- v140: POST /work/<token>/accept ----------
+  // The worker accepts the job FROM the public page. Two paths:
+  // (a) a worker session accepts under his own identity — no
+  // application, no form; (b) no session: name + phone (required,
+  // same cleaning as everywhere) + optional trades — the endpoint
+  // files a TECH APPLICATION in the same store/shape as a /tecnico
+  // signup (a db.users record, role 'worker', status 'review',
+  // class 'tecnico'), annotated with the WO it came from
+  // (sourceWorkOrderId + profile.fromWorkOrder), REUSING an existing
+  // worker record matched by phone digits instead of duplicating
+  // him. The record carries NO email and an unguessable password
+  // hash: it is an application for Gabriel to complete on review,
+  // not a login. The acceptance lands on the WO (acceptedBy +
+  // acceptedAt), is audit-logged (workorder.accept) and persists
+  // through saveOrFail — a write that cannot persist answers 502,
+  // never a silent 200 (the v139.5 rule). Idempotent: accepting an
+  // already-accepted WO returns the standing acceptance untouched
+  // and files nothing new.
+  const workAcceptMatch = p.match(/^\/work\/([\w-]+)\/accept$/);
+  if (workAcceptMatch && req.method === 'POST') {
+    const wo = woByShareToken(workAcceptMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    if (rateLimitHit('wo-accept:' + clientIp(req), 30, 600000)) return send(res, 429, { error: 'too many attempts — try again in a few minutes' });
+    if (wo.acceptedBy && wo.acceptedBy.name) return send(res, 200, { ok: true, already: true, acceptedBy: wo.acceptedBy, acceptedAt: wo.acceptedAt || '' });
+    const now140 = new Date().toISOString();
+    let accName140 = '', accPhone140 = '', accTechId140 = '';
+    if (user && user.role === 'worker') {
+      accName140 = user.name || ''; accPhone140 = user.phone || ''; accTechId140 = user.id;
+    } else {
+      const b = await readBody(req);
+      accName140 = cleanText(b.name, 80);
+      accPhone140 = cleanText(b.phone, 40);
+      const trades140 = cleanText(b.trades, 200);
+      const digits140 = accPhone140.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+      if (!accName140 || digits140.length < 7) return send(res, 400, { error: 'name and phone required' });
+      const match140 = db.users.find(u => u.role === 'worker' && u.phone && u.phone.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '') === digits140);
+      if (match140) { accTechId140 = match140.id; }
+      else {
+        const app140 = { id: id('USR'), name: accName140, email: '', phone: accPhone140, serviceAddress: '', zipCode: '', homeType: '', yardSize: '', homeNotes: '', startPreference: { type: 'asap', date: null }, role: 'worker', workerClass: 'tecnico', status: 'review', skills: [], vehicle: '', profile: { fromWorkOrder: wo.id, tradesText: trades140 }, tradeSkills: {}, availability: null, pw: hashPw(crypto.randomBytes(24).toString('hex')), sourceWorkOrderId: wo.id, createdAt: now140 };
+        db.users.push(app140);
+        accTechId140 = app140.id;
+        notifyAdmins('worker', 'New worker application from work order ' + wo.id + ': ' + accName140 + ' (' + accPhone140 + ') — review in Workers.');
+      }
+    }
+    wo.acceptedBy = { name: accName140, phone: accPhone140, techId: accTechId140 };
+    wo.acceptedAt = now140;
+    wo.updatedAt = now140;
+    audit((user && user.role === 'worker') ? user : null, 'workorder.accept', wo.id, 'accepted by ' + accName140 + (accTechId140 ? ' — tech ' + accTechId140 : ''));
+    if (!(await saveOrFail(res))) return; // v139.5 rule: the acceptance verifies its own persistence
+    return send(res, 200, { ok: true, acceptedBy: wo.acceptedBy, acceptedAt: wo.acceptedAt });
   }
   function dispatcherMaySeeJob(user, jobId) {
     const wo = workOrdersOf().find(w => w.linkedJobId === jobId);

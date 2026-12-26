@@ -38,7 +38,7 @@ const scriptBlocks = [appJsSrc, ...[...shellSrc.matchAll(/<script>([\s\S]*?)<\/s
 let allParse = true;
 for (const b of scriptBlocks) { try { new vm.Script(b); } catch (e) { allParse = false; console.log('script parse error:', e.message); } }
 t('static: all index.html script blocks parse', allParse && scriptBlocks.length >= 2);
-t('static: SW cache is ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+t('static: SW cache is ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 t('static v92: Bing Webmaster Tools verification meta (msvalidate.01) present in index.html head — repo-carried, no DNS change, survives deploys', htmlSrc.includes('<meta name="msvalidate.01" content="CA95D6E2EB6DDA53B4F4B72A8D883928" />'));
 t('static v93: BingSiteAuth.xml lives in app/public carrying the exact verification key (XML file method; the v92 meta tag stays as belt-and-suspenders)',
   fs.existsSync(path.join(APP_DIR, 'public', 'BingSiteAuth.xml')) &&
@@ -290,7 +290,7 @@ const homeFix127 = await req('PATCH', '/api/workers/' + homeRow127.id, { token: 
 t('v127 admin edit: the Team can set/correct the exact home address (existing workers)', homeFix127.status === 200 && homeFix127.j.worker.homeAddress === '742 Exact Home Ln, Apt 3' && homeFix127.j.worker.homeZip === '95687');
 t('v127 statics: application form has street + ZIP fields, bilingual labels, privacy note and blocking validation', shellSrc.includes('id="wHomeStreet"') && shellSrc.includes('id="wHomeZip"') && shellSrc.includes('data-w="homePrivacyNote"') && appJsSrc.includes("homeStreetLabel: 'Exact home address") && appJsSrc.includes('Dirección exacta de tu casa') && appJsSrc.includes("showErr(WT('homeAddressRequired'))") && appJsSrc.includes("showErr(WT('homeZipInvalid'))") && appJsSrc.includes('homeAddress:document.getElementById'));
 t('v127 statics: admin card shows exact home + no-address flag; server stores Team-only and matcher bases on home ZIP/city (street never geocoded)', appJsSrc.includes('No home address on file') && appJsSrc.includes('Home (Team only)') && serverSrc.includes('function cleanWorkerHome(') && serverSrc.includes('function workerHomeOf(') && serverSrc.includes('HOME_ADDRESS_REQUIRED') && serverSrc.includes('const home127 = workerHomeOf(w);'));
-t('v127 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+t('v127 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 
 // ---------------- v128: legacy home banner, photo gate code, check-in, closed+paid review ----------------
 await req('PATCH', '/api/workers/' + homeRow127.id, { token: A, body: { homeAddress: '', homeCity: '', homeZip: '' } });
@@ -321,7 +321,7 @@ t('v128 check-in: admin job view carries checkedInAt', !!admJob128.checkedInAt &
 await req('PATCH', '/api/jobs/' + J128, { token: W1, body: { afterPhoto: 'data:image/jpeg;base64,AFTER128' } });
 const done128 = await req('PATCH', '/api/jobs/' + J128, { token: W1, body: { photosDone: true } });
 t('v128 photos: BEFORE+AFTER on file -> Done accepted', done128.status === 200 && done128.j.job.status === 'Done — photos sent');
-t('v128 statics: banner form + bilingual strings + disabled Done + check-in confirmation + SW v128', shellSrc.includes('id="homeAddressCard128"') && appJsSrc.includes('function paintHomeAddressBanner128(') && appJsSrc.includes('Completa la dirección de tu casa') && appJsSrc.includes("e.code === 'PHOTOS_REQUIRED'") && appJsSrc.includes('photosOk128') && appJsSrc.includes('checkedInLine') && appJsSrc.includes('Check-in listo') && serverSrc.includes("p === '/api/me/home-address'") && serverSrc.includes('checkedInAt') && serverSrc.includes('linkedJobs128') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+t('v128 statics: banner form + bilingual strings + disabled Done + check-in confirmation + SW v128', shellSrc.includes('id="homeAddressCard128"') && appJsSrc.includes('function paintHomeAddressBanner128(') && appJsSrc.includes('Completa la dirección de tu casa') && appJsSrc.includes("e.code === 'PHOTOS_REQUIRED'") && appJsSrc.includes('photosOk128') && appJsSrc.includes('checkedInLine') && appJsSrc.includes('Check-in listo') && serverSrc.includes("p === '/api/me/home-address'") && serverSrc.includes('checkedInAt') && serverSrc.includes('linkedJobs128') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
 
 const badLogin = await req('POST', '/api/login', { body: { email: 'c1@t.local', password: 'wrong' } });
 t('login wrong password: 401', badLogin.status === 401);
@@ -4712,7 +4712,7 @@ t('static v80-7B: the cart loads Stripe.js through the resilient injector and re
     return fetch(BASE2 + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': 't=' + ts + ',v1=' + sig }, body: raw });
   };
   // --- statics ---
-  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v131)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('static v80.1 SW: cross-origin requests are NEVER intercepted (early return) + cache bumped (v114: ghs-app-v131)', swSrc.includes('url.origin !== location.origin') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   t('static v80.1 server: hosted endpoints + both session kinds + the shared hosted settle exist', serverSrc.includes("p === '/api/cart/checkout-hosted'") && serverSrc.includes("p === '/api/cart/checkout-hosted-confirm'") && serverSrc.includes("kind === 'cart-checkout-hosted'") && serverSrc.includes("kind === 'cart-checkout-join'") && serverSrc.includes('function settleHostedCartSession('));
   t('static v80.1 SPA: the failure box carries the hosted door + the stage ref (CFG/JS/INIT) and the config fetch has a hard timeout', htmlSrc.includes("api('/api/cart/checkout-hosted'") && htmlSrc.includes('Pagar en la página segura de Stripe') && htmlSrc.includes('cartStripeFailStage') && htmlSrc.includes('ref: ') && htmlSrc.includes('function cartConfigFetch(') && htmlSrc.includes('config timeout'));
   // --- hosted PAY: session for the deposit, NO order before verify, settle via hosted-confirm, exactly once ---
@@ -8683,7 +8683,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v102 statics: the chat widget ships in the shell (fab + panel) and the client posts to the assistant endpoints', shellSrc.includes('id="assistantPanel"') && shellSrc.includes('id="assistantFab"') && appJsSrc.includes('/api/assistant/message') && appJsSrc.includes('/api/assistant/photo') && appJsSrc.includes('ghsMenuLang'));
   t('v102 statics: the assistant panel is dark brand (never white) with the brand red', appCssSrc.includes('#assistantPanel') && appCssSrc.includes('background:#101013') && appCssSrc.includes('#e42535'));
   t('v102 statics: server assistant prices ONLY from SERVER_MENU via serverMenuTotals + depositSplit (no hardcode)', serverSrc.includes('function assistantQuoteFor') && serverSrc.includes('serverMenuTotals(serviceId') && serverSrc.includes('depositSplit(Math.round(due * 100))'));
-  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v131)', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v106 statics: SW cache bumped to ghs-app-v106 (v114: ghs-app-v131)', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 }
 
 // ---------------- v122: LIGHTS PHOTO-FIRST (Gabriel, 2026-11-27) ----------------
@@ -8714,7 +8714,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   t('v122 statics: server carries the photo-first lights rule and reads the starting prices from SERVER_MENU', serverSrc.includes('lights_photo_quote') && serverSrc.includes('function assistantLightsReply') && serverSrc.includes("SERVER_MENU['holiday-lights']") && serverSrc.includes("SERVER_MENU['holiday-lights-two-story']"));
   t('v122 statics: menu metas state the standard-roofline condition EN+ES (no more flat Book early on lights)', appJsSrc.includes('Standard roofline — steep roofs priced by photo') && appJsSrc.includes('Techo estándar — inclinados se cotizan con foto') && !appJsSrc.includes('Book early') && !appJsSrc.includes('Reserva temprano'));
-  t('v122 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v122 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 }
 
 // ---------------- v105: JUNK PACKAGE (5 new services + /junk-removal + bot routes + IndexNow) ----------------
@@ -8883,7 +8883,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   const sitemapWww107 = await fetch(BASE + '/sitemap-www.xml');
   t('v107 robots: /sitemap-www.xml route still serves 200 (door kept, just not advertised in robots.txt)',
     sitemapWww107.status === 200);
-  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v131)', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v107 statics: SW cache bumped to ghs-app-v107 (v114: ghs-app-v131)', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 }
 
 // ---------------- v108: CART RESCUE PANEL ----------------
@@ -8978,7 +8978,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   // --- statics ---
   t('v108 statics (+v138): server rescue rows + listing endpoint + manual remind route wired to the cart_reminder mechanism — the manual tap is now the ONLY sendAutomation cart_reminder send left (the sweep drafts)', serverSrc.includes('function cartRescueRows()') && serverSrc.includes("p === '/api/admin/cart-rescue'") && serverSrc.includes('cartRemindMatch') && (serverSrc.match(/sendAutomation\('cart_reminder', \{ cart: publicCart\(c\) \}\)/g) || []).length === 1);
   t('v108 statics: rescue actions wired in the client (EN+ES labels) — v133 follow-up: MERGED into the main Carts list (no separate rescue section/loader; remind + copy-text live on the cart cards)', htmlSrc.includes('id="adminCarts"') && !htmlSrc.includes('id="adminCartRescue"') && !appJsSrc.includes('function loadAdminCartRescue(') && appJsSrc.includes('function cartRescueRemind(') && appJsSrc.includes('function cartRescueText(') && appJsSrc.includes('Cart rescue') && appJsSrc.includes('Rescate de carritos') && appJsSrc.includes('loadAdminCarts();'));
-  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v131)', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v108 statics: SW cache bumped to ghs-app-v108 (v114: ghs-app-v131)', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   try { child9.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9178,7 +9178,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
     serverSrc.includes('function cartReminderText(') && serverSrc.includes('textReminder: cartReminderText(c)') && serverSrc.includes('cartRemindTextMatch') && serverSrc.includes("audit(user, 'cart.reminder_text'"));
   t('v110 statics: client Copy-text action + cache + EN/ES labels wired in the rescue panel',
     appJsSrc.includes('function cartRescueText(') && appJsSrc.includes('cartRescueRowsCache') && appJsSrc.includes('Copy text') && appJsSrc.includes('Copiar texto') && appJsSrc.includes('remind-text'));
-  t('v110 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v110 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   try { child10.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9204,7 +9204,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v111 doors: served pages carry the CONFIGURED review link + the photo-estimate deep link (placeholders fully substituted, EN+ES) + the since-2020 footer line', door111.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111.includes('/#estimate') && !door111.includes('%%REVIEW%%') && !door111.includes('%%ESTIMATE%%') && door111.includes('Free photo estimate') && door111.includes('Estimado gratis por foto') && door111.includes('Operating since 2020') && door111b.includes('https://g.page/r/Ce0oW03tmveIEBM/review') && door111b.includes('/#estimate'));
   t('v111 statics: the shell head no longer loads Stripe.js or Leaflet synchronously, and the lazy injectors own them (Stripe at the payment step, Leaflet JS+CSS at the first map)', !shellSrc.includes('js.stripe.com') && !shellSrc.includes('leaflet') && appJsSrc.includes("if (pk && typeof Stripe === 'undefined') await loadStripeJs();") && appJsSrc.includes('leaflet@1.9.4/dist/leaflet.css') && appJsSrc.includes('ensureLeaflet().then(function (ok)'));
   t('v111 statics: the #estimate deep link is wired (hash consumer -> goFreeEstimate) and the homepage footer explore block links all 20 doors + the reviews link + since-2020', appJsSrc.includes('function checkEstimateHash(') && appJsSrc.includes("location.hash || '') !== '#estimate'") && appJsSrc.includes('checkEstimateHash();') && ['/homecare', '/plus', '/plus2', '/yard', '/junk-removal', '/tree', '/handyman-fairfield', '/handyman-suisun-city', '/handyman-vacaville', '/handyman-vallejo', '/handyman-benicia', '/handyman-napa', '/handyman-concord', '/handyman-antioch', '/carpentry-fairfield', '/electrical-fairfield', '/plumbing-fairfield', '/yard-work-fairfield', '/mobile-mechanic-fairfield'].every(u => appJsSrc.includes('href="' + u + '"') || appJsSrc.includes("'" + u + "'")) && appJsSrc.includes('GOOGLE_REVIEW_URL') && appJsSrc.includes("footSince: 'Operating since 2020'") && appJsSrc.includes("footSince: 'Operando desde 2020'"));
-  t('v111 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v111 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 }
 
 // ---------------- v112: INSTALL PAGE — iOS GUIDED SHEET ----------------
@@ -9219,7 +9219,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
   t('v112 statics: the dead scroll-to-bottom fallback is GONE; a promptless tap opens the sheet on iOS and scroll+flashes the visitor own card elsewhere', !instFn112.includes('document.body.scrollHeight') && instFn112.includes('sheet.style.display="block"') && instFn112.includes('getElementById("myCard")') && instFn112.includes('classList.add("flash")'));
   t('v112 statics: non-Safari iOS browsers are detected (CriOS/FxiOS/Edge/in-app) so the sheet can demand Safari first', instFn112.includes('var notSafari=/crios|fxios|edgios|opios|fbav|fban|instagram|micromessenger/i'));
   t('v112 statics: platformCards tags the visitor own (first) card id=myCard in both orders', serverSrc.includes("card(T.iosH, T.iosSteps, 'myCard')") && serverSrc.includes("card(T.androidH, T.androidSteps, 'myCard')"));
-  t('v112 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v112 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   const instIos112 = await (await fetch(BASE + '/instalar', { headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } })).text();
   t('v112 http: /instalar for an iPhone UA serves the sheet and puts id=myCard on the FIRST card (the iOS one)', instIos112.includes('id="iosSheet"') && instIos112.indexOf('id="myCard"') > -1 && instIos112.indexOf('id="myCard"') < instIos112.indexOf('On Android') && instIos112.includes('On iPhone / iPad (Safari)'));
   const instEs112 = await (await fetch(BASE + '/instalar?lang=es')).text();
@@ -9415,7 +9415,7 @@ t('v100 regression settle: the work cart still converts as a DEPOSIT (status dep
 
   // --- statics ---
   t('v124 statics: embedded endpoints + settle helper + PI kind wired in the server', serverSrc.includes('/embedded-checkout') && serverSrc.includes('/embedded-confirm') && serverSrc.includes('function settleCartLinkEmbedded(') && serverSrc.includes('cart-link-embedded') && serverSrc.includes('function supersedeCartLinkEmbedded('));
-  t('v124 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v124 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
 }
 
 
@@ -9579,7 +9579,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v118 statics: server CRM block + endpoints + stages wired', serverSrc.includes("p === '/api/admin/crm'") && serverSrc.includes('function crmFicha(') && serverSrc.includes('function crmCustomers(') && serverSrc.includes("'deposito_pendiente'") && serverSrc.includes("audit(user, 'crm.update'"));
   t('v118 statics: admin Clientes/CRM panel + ficha wired in the client (EN/ES labels, loadAdmin hook)', appJsSrc.includes('function loadAdminCrm(') && appJsSrc.includes('function openCrmFicha(') && appJsSrc.includes('loadAdminCrm();') && appJsSrc.includes('Depósito pendiente') && shellSrc.includes('id="adminCrm"') && shellSrc.includes('id="admSecCrm"'));
-  t('v118 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v118 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   try { child18.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9659,7 +9659,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v119 statics: server lead endpoints + manual merge wired', serverSrc.includes("p === '/api/admin/crm/leads'") && serverSrc.includes('function crmManualEntry(') && serverSrc.includes('function crmAllCustomers(') && serverSrc.includes("audit(user, 'crm.lead.create'") && serverSrc.includes("audit(user, 'crm.lead.delete'"));
   t('v119 statics: admin add-lead form + manual badge + delete wired in the client (ADM119 EN/ES)', appJsSrc.includes('function toggleCrmLeadForm(') && appJsSrc.includes('function createCrmLead(') && appJsSrc.includes('function deleteCrmLead(') && appJsSrc.includes('ADM119') && appJsSrc.includes('Agregar lead') && appJsSrc.includes('/api/admin/crm/leads'));
-  t('v119 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v119 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   try { child19.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -9730,7 +9730,7 @@ try { resendMock.close(); } catch (e) {}
   // --- statics ---
   t('v120 statics: server follow-up text builders wired (v110 reuse + review URL helper)', serverSrc.includes('function crmFollowUpTexts(') && serverSrc.includes('cartReminderText(best)') && serverSrc.includes('function crmReviewText(') && serverSrc.includes('followUpTexts: crmFollowUpTexts(e)'));
   t('v120 statics: admin Seguimiento block + copy wired in the client (ADM120 EN/ES)', appJsSrc.includes('ADM120') && appJsSrc.includes('function copyCrmFuText(') && appJsSrc.includes('function crmFuTextsHtml120(') && appJsSrc.includes('Textos de seguimiento') && appJsSrc.includes('followUpTexts'));
-  t('v120 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v120 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   try { child20.kill('SIGTERM'); } catch (e) {}
 }
 
@@ -10085,7 +10085,7 @@ try { resendMock.close(); } catch (e) {}
   t('v125 1.5 statics: client carries the thread on both sides (dispatcher room + admin panel)', htmlSrc.includes('id="dispatchThread"') && appJsSrc.includes('function sendDispMsg125(') && appJsSrc.includes('function sendAdminDispMsg125(') && appJsSrc.includes('function readFilesAsData125('));
   t('v125 p2 statics: server carries the live queue, the work orders and the 25-mile matcher', serverSrc.includes('function dispatchQueueSections(') && serverSrc.includes('function createWorkOrder(') && serverSrc.includes('WO_RADIUS_MILES = 25') && serverSrc.includes("p === '/api/dispatch/work-orders'") && serverSrc.includes("p === '/api/admin/work-orders'") && serverSrc.includes('function techsInRadiusForWo(') && serverSrc.includes("'workorder.status'"));
   t('v125 p2 statics: client carries the queue sections, the WO rooms and the WO map on both sides', htmlSrc.includes('id="dispatchWorkOrders"') && htmlSrc.includes('id="adminWorkOrders"') && appJsSrc.includes('function loadDispatchWorkOrders125(') && appJsSrc.includes('function loadAdminWorkOrders125(') && appJsSrc.includes('function toggleWoMap125(') && appJsSrc.includes('function createDispatchWo125(') && appJsSrc.includes('function dispQueueSection125('));
-  t('v125 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v125 statics: SW cache bumped to ghs-app-v131', swSrc.includes("const CACHE = 'ghs-app-v140'"));
   // ================= v125 PART 4 — TECH OFFERS + ASSIGNMENT =================
   const D41 = (await req21('POST', '/api/login', { body: { email: 'digi21@t.local', password: 'digipass1' } })).j.token;
   const D42 = (await req21('POST', '/api/login', { body: { email: 'disp221@t.local', password: mk2.j.tempPassword } })).j.token;
@@ -10203,7 +10203,7 @@ try { resendMock.close(); } catch (e) {}
   const pagePh139 = await (await fetch(BASE21 + '/work/' + woToken)).text();
   t('v139.1 page: the job-photos section renders the reference photos as thumbnails with NEUTRAL alt text', pagePh139.includes('Photos of the job') && pagePh139.includes(phA139) && pagePh139.includes(phB139) && pagePh139.includes('alt="Job photo 1"') && pagePh139.includes('alt="Job photo 2"'));
   t('v139.1 page: with photos on, the brief STILL carries no client name, money or bookkeeping line', !pagePh139.includes('Steve Fixture') && !pagePh139.includes('$400') && !pagePh139.includes('$160') && !pagePh139.includes('$240') && !/HomeCare/.test(pagePh139) && !/deposit/i.test(pagePh139) && !pagePh139.includes('Estimate built from cart'));
-  t('v139.1 statics: server carries the itemizer + the photos endpoint; app.js carries the attach control; SW at ghs-app-v139-5', serverSrc.includes('function woPublicScopeItems(') && serverSrc.includes("'workorder.photos_add'") && appJsSrc.includes('woPhotosAdd125') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v139.1 statics: server carries the itemizer + the photos endpoint; app.js carries the attach control; SW at ghs-app-v140', serverSrc.includes('function woPublicScopeItems(') && serverSrc.includes("'workorder.photos_add'") && appJsSrc.includes('woPhotosAdd125') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   // --- v139.1 AUTO-CARRY (Gabriel: "que se haga bien en todo el
   // sistema, no solo esta") — the standard is system-wide: an
   // estimate-born WO inherits the client's reference photos from its
@@ -10254,7 +10254,7 @@ try { resendMock.close(); } catch (e) {}
   const editClean1392 = await req21('PATCH', '/api/admin/work-orders/' + woSite1392.id, { token: A21, body: { address: 'X'.repeat(400), dueDate: '27/12/2026' } });
   const woSiteE4 = editClean1392.j.workOrder || {};
   t('v139.2 edit: create-path cleaning holds on edit — the address truncates at 300 and a non-ISO dueDate cleans to empty', editClean1392.status === 200 && (woSiteE4.address || '').length === 300 && woSiteE4.dueDate === '');
-  t('v139.2 statics: server carries the site-field edit + its audit; app.js carries the card editor; SW at ghs-app-v139-5', serverSrc.includes("'workorder.update'") && appJsSrc.includes('function toggleWoEdit125(') && appJsSrc.includes('function saveWoEdit125(') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v139.2 statics: server carries the site-field edit + its audit; app.js carries the card editor; SW at ghs-app-v140', serverSrc.includes("'workorder.update'") && appJsSrc.includes('function toggleWoEdit125(') && appJsSrc.includes('function saveWoEdit125(') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   // ================= v139.3: the WO carries a TIME =================
   // Gabriel's WO standard is address + date AND time ("tienes que
   // poner hora") — v139.2's editor stopped at the date, so Steve's
@@ -10289,7 +10289,7 @@ try { resendMock.close(); } catch (e) {}
   const editTimeClear1393 = await req21('PATCH', '/api/admin/work-orders/' + woDO1393.id, { token: A21, body: { dueTime: '' } });
   const pageTimeC1393 = await (await fetch(BASE21 + '/work/' + (shareDO1393.j.token || ''))).text();
   t('v139.3 edit: clearing the time returns the page to the plain date line', editTimeClear1393.status === 200 && (editTimeClear1393.j.workOrder || {}).dueTime === '' && pageTimeC1393.includes('2026-12-27') && !pageTimeC1393.includes('2026-12-27 ·'));
-  t('v139.3 statics: server cleans dueTime on create + PATCH; the editor and BOTH create forms carry the field; SW at ghs-app-v139-5', serverSrc.includes('dueTime: cleanText(b.dueTime, 40)') && serverSrc.includes("changed1392.push('dueTime')") && appJsSrc.includes('woet-') && appJsSrc.includes('Edit site, date & time') && appJsSrc.includes('id="awoTime"') && shellSrc.includes('id="woTime"') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v139.3 statics: server cleans dueTime on create + PATCH; the editor and BOTH create forms carry the field; SW at ghs-app-v140', serverSrc.includes('dueTime: cleanText(b.dueTime, 40)') && serverSrc.includes("changed1392.push('dueTime')") && appJsSrc.includes('woet-') && appJsSrc.includes('Edit site, date & time') && appJsSrc.includes('id="awoTime"') && shellSrc.includes('id="woTime"') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   // ================= v139.4: TECHNICAL steps + the MATERIALS note =================
   // Gabriel's two standing rules (2026-12-25): (1) PASOS TÉCNICOS —
   // every step carries the technical HOW (method, fasteners/specs,
@@ -10336,7 +10336,7 @@ try { resendMock.close(); } catch (e) {}
   const cleanDet1394 = await req21('PATCH', '/api/admin/work-orders/' + woB1394.id, { token: A21, body: { stepDetails: ['  Pre-drill   the holes  \n\n\nSnug   only '], materialsNote: '  Line   one \n\n\n\n Line two  ' } });
   const woBClean = cleanDet1394.j.workOrder || {};
   t('v139.4 edit: the multiline cleaning holds — spaces collapse per line, 3+ blank lines collapse, values trimmed', cleanDet1394.status === 200 && (woBClean.stepDetails || [])[0] === 'Pre-drill the holes\n\nSnug only' && woBClean.materialsNote === 'Line one\n\nLine two');
-  t('v139.4 statics: server carries cleanStepDetails + the PATCH fields + the page render; app.js carries the steps & materials editor; SW at ghs-app-v139-5', serverSrc.includes('function cleanStepDetails(') && serverSrc.includes("changed1394.push('stepDetails')") && serverSrc.includes('wo.materialsNote') && appJsSrc.includes('function saveWoSteps125(') && appJsSrc.includes('woemat-') && appJsSrc.includes('woedt-') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v139.4 statics: server carries cleanStepDetails + the PATCH fields + the page render; app.js carries the steps & materials editor; SW at ghs-app-v140', serverSrc.includes('function cleanStepDetails(') && serverSrc.includes("changed1394.push('stepDetails')") && serverSrc.includes('wo.materialsNote') && appJsSrc.includes('function saveWoSteps125(') && appJsSrc.includes('woemat-') && appJsSrc.includes('woedt-') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   // ================= v139.5: WO writes MERGE — and the merge PERSISTS =================
   // The Dec 25 photos loss (Gabriel): 6 job photos attached to Steve's
   // WO-DA4614 rendered on the worker page at 11:24 PM; after the
@@ -10382,7 +10382,89 @@ try { resendMock.close(); } catch (e) {}
   const diskM1395 = JSON.parse(fs.readFileSync(DATA_FILE21, 'utf8'));
   const dwoM1395 = (diskM1395.workOrders || []).find(w => w.id === woM1395.id) || {};
   t('v139.5 merge: the STORED record keeps every field no edit owns — photos, shareToken + shareTokenAt, customerPrice, stepDetails, materialsNote, dueTime, and the history (birth + status move)', (dwoM1395.photos || []).length === 2 && dwoM1395.shareToken === tokM1395 && !!dwoM1395.shareTokenAt && dwoM1395.customerPrice === 400 && (dwoM1395.stepDetails || []).length === 2 && dwoM1395.materialsNote === 'All materials on site.' && dwoM1395.dueTime === '1:00 PM' && Array.isArray(dwoM1395.history) && dwoM1395.history.length >= 2);
-  t('v139.5 statics: save() resolves the persistence flush and the WO write endpoints verify it (saveOrFail — a 502, never a silent 200, when a write does not persist); SW at ghs-app-v139-5', serverSrc.includes('async function saveOrFail(') && serverSrc.includes('if (!(await saveOrFail(res))) return;') && serverSrc.includes('return Promise.resolve(true)') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v139.5 statics: save() resolves the persistence flush and the WO write endpoints verify it (saveOrFail — a 502, never a silent 200, when a write does not persist); SW at ghs-app-v140', serverSrc.includes('async function saveOrFail(') && serverSrc.includes('if (!(await saveOrFail(res))) return;') && serverSrc.includes('return Promise.resolve(true)') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
+  // ================= v140: the worker ACCEPTS + REGISTERS from the public page =================
+  // Gabriel (2026-12-26, ~1:52 AM): "que acepte y se registre" — from
+  // the /work/<token> link the worker (1) ACCEPTS the job and
+  // (2) REGISTERS as a tech, in one flow. No session: name + phone
+  // (+ optional trades) files a tech application in the /tecnico
+  // store (db.users, role worker, status review) annotated with the
+  // WO, and records the acceptance on the WO. A worker session
+  // accepts in one tap under his own identity. Idempotent, audited,
+  // persistence-verified (saveOrFail), and the accept card leaks
+  // NOTHING — the v139 client-data wall covers it too.
+  const woAcc140 = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Accept fixture WO', name: 'Accept Fixture Client', city: 'Fairfield', address: '200 Main St, Fairfield', dueDate: '2026-12-28', scope: 'Accept job\n• Only step × 1', customerPrice: 300 } });
+  const woA140 = woAcc140.j.workOrder || {};
+  const shareA140 = await req21('POST', '/api/admin/work-orders/' + woA140.id + '/share-link', { token: A21, body: {} });
+  const tokA140 = shareA140.j.token || '';
+  const pageA0 = await (await fetch(BASE21 + '/work/' + tokA140)).text();
+  t('v140 page: before acceptance the page carries the accept & register form (name + phone + optional trades inputs)', pageA0.includes('Accept & register') && pageA0.includes('woAccName140') && pageA0.includes('woAccPhone140') && pageA0.includes('woAccTrades140'));
+  t('v140 page: the accept card leaks NOTHING — no client name, no client money, no membership/payment surface', !pageA0.includes('Accept Fixture Client') && !pageA0.includes('$300') && !/HomeCare/.test(pageA0) && !/deposit/i.test(pageA0) && !/customerPrice/.test(pageA0));
+  const pageA0es = await (await fetch(BASE21 + '/work/' + tokA140 + '?lang=es')).text();
+  t('v140 page (ES): the form localizes (Aceptar y registrarme)', pageA0es.includes('Aceptar y registrarme'));
+  const accNoPhone140 = await req21('POST', '/work/' + tokA140 + '/accept', { body: { name: 'No Phone' } });
+  const accBadTok140 = await req21('POST', '/work/WOT-nope1234567890abcdef/accept', { body: { name: 'X', phone: '(707) 555-0100' } });
+  t('v140 accept: name + phone are required (400) and a bad token answers 404', accNoPhone140.status === 400 && accBadTok140.status === 404);
+  const usersBefore140 = (JSON.parse(fs.readFileSync(DATA_FILE21, 'utf8')).users || []).length;
+  const acc1 = await req21('POST', '/work/' + tokA140 + '/accept', { body: { name: 'New Guy 140', phone: '(707) 555-0137', trades: 'Handyman, plumbing' } });
+  const accBy140 = acc1.j.acceptedBy || {};
+  t('v140 accept: an unauthenticated worker accepts — the acceptance lands with his name, phone, a tech id and a timestamp', acc1.status === 200 && accBy140.name === 'New Guy 140' && accBy140.phone === '(707) 555-0137' && !!accBy140.techId && !!acc1.j.acceptedAt);
+  const disk140a = JSON.parse(fs.readFileSync(DATA_FILE21, 'utf8'));
+  const appRec140 = (disk140a.users || []).find(u => u.id === accBy140.techId) || {};
+  t('v140 accept: a tech APPLICATION was filed in the /tecnico store — role worker, status review, class tecnico, annotated with the WO it came from, trades kept', appRec140.role === 'worker' && appRec140.status === 'review' && appRec140.workerClass === 'tecnico' && appRec140.sourceWorkOrderId === woA140.id && !!appRec140.profile && appRec140.profile.fromWorkOrder === woA140.id && appRec140.profile.tradesText === 'Handyman, plumbing');
+  const woDisk140 = (disk140a.workOrders || []).find(w => w.id === woA140.id) || {};
+  t('v140 accept: the STORED WO carries acceptedBy + acceptedAt (persistence, not just memory)', !!woDisk140.acceptedBy && woDisk140.acceptedBy.name === 'New Guy 140' && !!woDisk140.acceptedAt);
+  const aud140 = await req21('GET', '/api/admin/audit', { token: A21 });
+  t('v140 accept: the acceptance is AUDIT-logged (workorder.accept)', (aud140.j.entries || []).some(e => e.action === 'workorder.accept' && e.target === woA140.id));
+  const pageA1 = await (await fetch(BASE21 + '/work/' + tokA140)).text();
+  t('v140 page: after acceptance (a fresh fetch = the persisted state) the page shows the green confirmation and NO form', pageA1.includes('Accepted by New Guy 140') && !pageA1.includes('woAccBtn140') && !pageA1.includes('Accept & register'));
+  const pageA1es = await (await fetch(BASE21 + '/work/' + tokA140 + '?lang=es')).text();
+  t('v140 page (ES): the confirmation localizes (Aceptado por)', pageA1es.includes('Aceptado por New Guy 140'));
+  const admList140 = await req21('GET', '/api/admin/work-orders', { token: A21 });
+  const woAAdm140 = (admList140.j.workOrders || []).find(w => w.id === woA140.id) || {};
+  const dispList140 = await req21('GET', '/api/dispatch/work-orders', { token: D41 });
+  const woADisp140 = (dispList140.j.workOrders || []).find(w => w.id === woA140.id) || {};
+  t('v140 projections: the ADMIN projection carries the acceptance (name + phone + when); the DISPATCHER projection does NOT gain it', !!woAAdm140.acceptedBy && woAAdm140.acceptedBy.name === 'New Guy 140' && woAAdm140.acceptedBy.phone === '(707) 555-0137' && !!woAAdm140.acceptedAt && !('acceptedBy' in woADisp140));
+  const acc2 = await req21('POST', '/work/' + tokA140 + '/accept', { body: { name: 'Someone Else', phone: '(707) 555-0177' } });
+  const usersAfter140 = (JSON.parse(fs.readFileSync(DATA_FILE21, 'utf8')).users || []).length;
+  t('v140 accept: IDEMPOTENT — a second accept returns the standing acceptance and files NO new application', acc2.status === 200 && acc2.j.already === true && (acc2.j.acceptedBy || {}).name === 'New Guy 140' && usersAfter140 === usersBefore140 + 1);
+  // --- phone reuse: Wally's phone matches his existing record ---
+  const woRe140 = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Reuse fixture WO', name: 'Reuse Client', city: 'Fairfield', address: '300 Main St, Fairfield', scope: 'Reuse job' } });
+  const woR140 = woRe140.j.workOrder || {};
+  const shareR140 = await req21('POST', '/api/admin/work-orders/' + woR140.id + '/share-link', { token: A21, body: {} });
+  const usersBeforeR140 = (JSON.parse(fs.readFileSync(DATA_FILE21, 'utf8')).users || []).length;
+  const accRe = await req21('POST', '/work/' + (shareR140.j.token || '') + '/accept', { body: { name: 'Wally W', phone: '707-555-0144' } });
+  const usersAfterR140 = (JSON.parse(fs.readFileSync(DATA_FILE21, 'utf8')).users || []).length;
+  t('v140 accept: a phone matching an existing worker REUSES his record (techId = Wally) — no duplicate application is filed', accRe.status === 200 && (accRe.j.acceptedBy || {}).techId === wally22.id && usersAfterR140 === usersBeforeR140);
+  // --- session accept: one tap under the worker's own identity ---
+  const woSes140 = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Session fixture WO', name: 'Session Client', city: 'Fairfield', address: '400 Main St, Fairfield', scope: 'Session job' } });
+  const woS140 = woSes140.j.workOrder || {};
+  const shareS140 = await req21('POST', '/api/admin/work-orders/' + woS140.id + '/share-link', { token: A21, body: {} });
+  const tokS140 = shareS140.j.token || '';
+  const pageSes140 = await (await fetch(BASE21 + '/work/' + tokS140, { headers: { Authorization: 'Bearer ' + wally22.token } })).text();
+  t('v140 page: a worker SESSION sees the one-tap accept under his own name (no form fields — the input ids survive only as script references)', pageSes140.includes('Accept this job') && pageSes140.includes('Wally Worker') && !pageSes140.includes('id="woAccName140"'));
+  const accSes140 = await req21('POST', '/work/' + tokS140 + '/accept', { token: wally22.token, body: {} });
+  t('v140 accept: the session accept lands under the worker identity (name + techId from the session, no body needed)', accSes140.status === 200 && (accSes140.j.acceptedBy || {}).name === 'Wally Worker' && (accSes140.j.acceptedBy || {}).techId === wally22.id);
+  // --- persistence failure: an accept that cannot save answers 502 ---
+  const woFail140 = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Fail fixture WO', name: 'Fail Client', city: 'Fairfield', address: '500 Main St, Fairfield', scope: 'Fail job' } });
+  const woF140 = woFail140.j.workOrder || {};
+  const shareF140 = await req21('POST', '/api/admin/work-orders/' + woF140.id + '/share-link', { token: A21, body: {} });
+  const tokF140 = shareF140.j.token || '';
+  const failDir140 = '/tmp/ghs-v17-test/fail140';
+  try { fs.rmSync(failDir140, { recursive: true, force: true }); } catch (e) {}
+  fs.mkdirSync(failDir140, { recursive: true });
+  fs.copyFileSync(DATA_FILE21, failDir140 + '/data.json');
+  const child140 = spawn('node', ['server.js'], { cwd: APP_DIR, env: Object.assign({}, process.env, { PORT: '8994', DATA_FILE: failDir140 + '/data.json', NOMINATIM_BASE: 'http://127.0.0.1:' + GEO_PORT, SUPABASE_URL: '', SUPABASE_SERVICE_KEY: '', STRIPE_SECRET_KEY: '', RESEND_API_KEY: '' }), stdio: ['ignore', 'pipe', 'pipe'] });
+  let up140 = false; for (let i = 0; i < 60 && !up140; i++) { try { const r = await fetch('http://127.0.0.1:8994/api/health'); if (r.ok) up140 = true; } catch (e) {} if (!up140) await sleep(250); }
+  // Break storage AFTER the snapshot has loaded: the data dir becomes
+  // a regular file, so every save() write fails ENOTDIR — even as
+  // root, where chmod read-only would not bite.
+  if (up140) { try { fs.rmSync(failDir140, { recursive: true, force: true }); fs.writeFileSync(failDir140, 'blocked'); } catch (e) {} }
+  const accFail140 = up140 ? await fetch('http://127.0.0.1:8994/work/' + tokF140 + '/accept', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Fail Guy', phone: '(707) 555-0161' }) }) : null;
+  t('v140 accept: when the write CANNOT persist, the endpoint answers 502 — never a silent 200 (the v139.5 rule)', !!accFail140 && accFail140.status === 502);
+  try { child140.kill('SIGKILL'); } catch (e) {}
+  try { fs.rmSync(failDir140, { recursive: true, force: true }); } catch (e) {}
+  t('v140 statics: server carries the accept endpoint + audit + saveOrFail; app.js carries the admin acceptance line; SW at ghs-app-v140', serverSrc.includes("'workorder.accept'") && serverSrc.includes('workAcceptMatch') && serverSrc.includes('sourceWorkOrderId') && appJsSrc.includes('Accepted by ') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   // --- the radius binds direct assignment too ---
   const woRad = await req21('POST', '/api/admin/work-orders', { token: A21, body: { title: 'Radius check WO', name: 'Vendor R', city: 'Fairfield', address: '100 Main St, Fairfield', scope: 'Check something' } });
   const woR = woRad.j.workOrder || {};
@@ -10656,7 +10738,7 @@ try { resendMock.close(); } catch (e) {}
   t('v129 revive-on-pay: embedded checkout on an archived cart also revives + opens ($50 deposit on $250)', emb129.status === 200 && !!emb129.j.clientSecret && emb129.j.amount === 50 && cart129('CRT-129EMB').status === 'open' && !cart129('CRT-129EMB').archivedAt);
   // --- statics ---
   t('v129 statics: lifecycle core + lazy reads + sweep + revive doors + unarchive route wired server-side', serverSrc.includes('const CART_ARCHIVE_AFTER_MS = 14 * 24 * 3600 * 1000') && serverSrc.includes('function archiveStaleCarts()') && serverSrc.includes('function reviveArchivedCart(') && serverSrc.includes('function archivedCartRows()') && serverSrc.includes("/unarchive$/") && (serverSrc.match(/archiveStaleCarts\(\);/g) || []).length >= 5 && (serverSrc.match(/reviveArchivedCart\(/g) || []).length >= 6);
-  t('v129 statics: validity note EN+ES on cart + estimate pages; archived section + unarchive in the admin client (v133 follow-up: the archived section rides the MERGED carts list — header + cleanup + unarchive); SW v129', serverSrc.includes("validNote: 'Estimate valid for 14 days.'") && serverSrc.includes("validNote: 'Estimado válido por 14 días.'") && appJsSrc.includes('function cartRescueUnarchive(') && appJsSrc.includes('function cleanupArchivedCarts(') && appJsSrc.includes('Archived — 14+ days unpaid') && appJsSrc.includes('Archivados — 14+ días sin pagar') && appJsSrc.includes('archivedNote') && swSrc.includes("const CACHE = 'ghs-app-v139-5'"));
+  t('v129 statics: validity note EN+ES on cart + estimate pages; archived section + unarchive in the admin client (v133 follow-up: the archived section rides the MERGED carts list — header + cleanup + unarchive); SW v129', serverSrc.includes("validNote: 'Estimate valid for 14 days.'") && serverSrc.includes("validNote: 'Estimado válido por 14 días.'") && appJsSrc.includes('function cartRescueUnarchive(') && appJsSrc.includes('function cleanupArchivedCarts(') && appJsSrc.includes('Archived — 14+ days unpaid') && appJsSrc.includes('Archivados — 14+ días sin pagar') && appJsSrc.includes('archivedNote') && swSrc.includes("const CACHE = 'ghs-app-v140'"));
   try { child129.kill('SIGTERM'); } catch (e) {}
 }
 
