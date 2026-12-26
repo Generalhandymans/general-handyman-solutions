@@ -1249,6 +1249,45 @@ function cartReminderText(c) {
   if (es) return 'Hola' + (first ? ' ' + first : '') + ', te escribimos de General Handyman Solutions. Tu propuesta sigue esperando y tu trabajo aún no está apartado. Total: ' + usd(total) + ' · ' + (full ? 'Pago completo hoy: ' : 'Para apartar hoy: ') + usd(dep) + '. Revisa y paga aquí (sin cuenta): ' + cartLink(c) + ' ¿Ya lo resolviste? Ignora este mensaje. ¿Preguntas? Texto/llamada (707) 862-3773.';
   return 'Hi' + (first ? ' ' + first : '') + ', this is General Handyman Solutions. Your proposal is still waiting and your job is not booked yet. Total: ' + usd(total) + ' · ' + (full ? 'Full payment due today: ' : 'Due to book today: ') + usd(dep) + '. Review & pay here (no account needed): ' + cartLink(c) + ' Already taken care of? Just ignore this message. Questions? Text/call (707) 862-3773.';
 }
+// ---------- v138: the 48h reminders as DRAFTS (Gabriel, 2026-12-25) ----------
+// Gabriel's tap order: "Apaga el auto-envío de 48h — que quede en
+// borradores." The v45/v80.15 sweeps no longer SEND anything: at the
+// same 48h mark they build the EXACT email that would have gone out
+// (recipient + subject + plain-text body, from the SAME builders and
+// the SAME payload the send path uses — estimateReminderEmailText /
+// cartReminderEmailText / invoiceReminderEmailText with the subjects
+// the resendAutomation branches carry) and file it as a DRAFT in the
+// v132 draft surfaces: the estimate's followUps plan (kind
+// 'reminder48'), c.reminderDraft on the cart, inv.reminderDraft on
+// the invoice. The one-shot stamps (remindedAt) still land, so a
+// second sweep never drafts twice, and every draft is audited
+// 'reminder.drafted'. Gabriel copies the draft, sends it himself and
+// marks it sent — the system itself sends NOTHING. The manual Remind
+// buttons (the Team's tap) still send for real; they are untouched.
+function estimateReminderDraftParts(r) {
+  const rq = requestAutomationPayload(r).request;
+  return {
+    to: rq.customerEmail || '',
+    subject: estMailLang(rq) === 'es' ? ('Recordatorio: tu estimado (' + rq.id + ') sigue esperando — General Handyman Solutions') : ('Reminder: your estimate (' + rq.id + ') is still waiting — General Handyman Solutions'),
+    text: estimateReminderEmailText(rq)
+  };
+}
+function cartReminderDraftParts(c) {
+  const pc = publicCart(c);
+  const es = pc.lang === 'es';
+  return {
+    to: pc.customerEmail || '',
+    subject: es ? ('Recordatorio: tu propuesta (' + pc.id + ') sigue esperando — General Handyman Solutions') : ('Reminder: your proposal (' + pc.id + ') is still waiting — General Handyman Solutions'),
+    text: cartReminderEmailText(pc)
+  };
+}
+function invoiceReminderDraftParts(inv) {
+  return {
+    to: inv.customerEmail || '',
+    subject: (invoiceMailLang(inv) === 'es' ? ('Recordatorio de pago: factura ' + inv.id + ' (' + usd(inv.total || 0) + ') sigue sin pagar') : ('Payment reminder: invoice ' + inv.id + ' (' + usd(inv.total || 0) + ') is still unpaid')),
+    text: invoiceReminderEmailText(inv)
+  };
+}
 // Payment-failed + review-ask emails: the builders
 // return BOTH language blocks; the dispatcher sends ONE language when
 // the account carries a saved preference (v80.19: u.lang / the request
@@ -2101,8 +2140,13 @@ function requestFinalTotal(r) {
 // no external cron, no background agent. An estimate earns exactly ONE
 // reminder: sent >= 48h ago (estimateEmailSentAt, or the builder save
 // stamp), still 'Quoted' (no approval / no payment), not expired, with
-// a customer email on file. The send stamps e.remindedAt + an audit
-// entry; a failed send leaves remindedAt clear so a later sweep retries.
+// a customer email on file.
+// v138 (Gabriel, 2026-12-25): the sweep DRAFTS, it never sends. The
+// exact email that would have gone out is filed in the estimate's
+// v132 follow-up plan as a kind 'reminder48' DRAFT (recipient +
+// subject + body); drafting stamps e.remindedAt + a 'reminder.drafted'
+// audit entry, so the one-shot can never draft twice. Gabriel copies
+// it, sends it with his tap and marks it sent.
 let lastEstRemindSweep = 0;
 function sweepEstimateReminders() {
   const throttle = Number(process.env.EST_REMIND_THROTTLE_MS) || 5 * 60 * 1000;
@@ -2119,16 +2163,22 @@ function sweepEstimateReminders() {
       if (!(r.customerEmail || '').includes('@')) return false;
       return true;
     }).slice(0, 10);
+    let drafted = 0;
     for (const r of due) {
       try {
-        const res = await sendAutomation('estimate_reminder', requestAutomationPayload(r));
-        if (res && res.sent) {
-          r.estimate.remindedAt = new Date().toISOString();
-          audit(null, 'estimate.reminder', r.id, 'one-shot 48h reminder emailed to ' + (r.customerEmail || ''));
+        const parts = estimateReminderDraftParts(r);
+        const e = r.estimate;
+        if (!Array.isArray(e.followUps)) e.followUps = [];
+        if (!e.followUps.some(f => f && f.kind === 'reminder48')) {
+          const at = new Date().toISOString();
+          e.followUps.push({ week: 0, kind: 'reminder48', dueAt: at, status: 'draft', sentAt: null, draft: parts.text, to: parts.to, subject: parts.subject, channel: 'email', draftedAt: at });
         }
-      } catch (err) { console.error('estimate reminder failed', r.id, err.message); }
+        e.remindedAt = new Date().toISOString();
+        audit(null, 'reminder.drafted', r.id, 'one-shot 48h reminder drafted (NOT sent) for ' + parts.to + ' — filed in the estimate follow-up drafts; Gabriel sends it with his tap');
+        drafted++;
+      } catch (err) { console.error('estimate reminder draft failed', r.id, err.message); }
     }
-    if (due.length) save();
+    if (drafted) save();
   })().catch(e => console.error('estimate reminder sweep failed', e.message));
 }
 // ---------- v129: CART LIFECYCLE — 14-day auto-archive (Gabriel, 2026-12-20) ----------
@@ -2193,8 +2243,8 @@ function reviveArchivedCart(c, actor, why) {
 // pattern as the v45 estimate reminder and the v80.14 daily snapshot —
 // NO cron, NO external calls, NO background agent (STOP TOTAL stands).
 // These sweeps ride ordinary request activity beside the estimate
-// sweep, are throttled, and every send is ONE-SHOT per object: the
-// object is stamped + the send is audited, so it can never repeat.
+// sweep, are throttled, and every action is ONE-SHOT per object: the
+// object is stamped + the action is audited, so it can never repeat.
 // (1) Proposal carts built by Gabriel/the Team still open with no
 // deposit ~48h after creation (worker sales carts are the tech's own
 // follow-up — excluded by creator role). (2) Sent invoices still
@@ -2205,6 +2255,15 @@ function reviveArchivedCart(c, actor, why) {
 // standing rule (2026-11-22): NO trial-ending / renewal reminder
 // emails of any kind — the charge lands per the terms accepted at
 // signup, with no reminders. The sweep keeps (1) and (2) only.
+// v138 (Gabriel, 2026-12-25): (1) and (2) DRAFT, they never send. The
+// exact email that would have gone out is filed as a draft on the
+// record itself (c.reminderDraft / inv.reminderDraft — recipient +
+// subject + body) for Gabriel to copy, send with his tap and mark
+// sent. Drafting stamps the SAME one-shot remindedAt the send used
+// to stamp (so the manual buttons keep the shared-stamp rule and a
+// second sweep never drafts twice) and audits 'reminder.drafted'.
+// An invoice draft does NOT bump reminderCount — no reminder was
+// sent; the count moves only when a reminder actually goes out.
 let lastFollowupSweep = 0;
 const FOLLOWUP_REMIND_AFTER_MS = 48 * 3600 * 1000;
 function sweepFollowups() {
@@ -2227,9 +2286,12 @@ function sweepFollowups() {
     }).slice(0, 10);
     for (const c of dueCarts) {
       try {
-        const res = await sendAutomation('cart_reminder', { cart: publicCart(c) });
-        if (res && res.sent) { c.remindedAt = new Date().toISOString(); audit(null, 'cart.reminder', c.id, 'one-shot 48h reminder emailed to ' + (c.customerEmail || '')); dirty = true; }
-      } catch (err) { console.error('cart reminder failed', c.id, err.message); }
+        const parts = cartReminderDraftParts(c);
+        c.reminderDraft = { kind: 'reminder48', channel: 'email', to: parts.to, subject: parts.subject, text: parts.text, status: 'draft', createdAt: new Date().toISOString(), sentAt: null };
+        c.remindedAt = new Date().toISOString();
+        audit(null, 'reminder.drafted', c.id, 'one-shot 48h reminder drafted (NOT sent) for ' + parts.to + ' — filed on the cart; Gabriel sends it with his tap');
+        dirty = true;
+      } catch (err) { console.error('cart reminder draft failed', c.id, err.message); }
     }
     const dueInvs = (db.invoices || []).filter(inv => {
       if (!inv || (inv.status !== 'sent' && inv.status !== 'overdue') || inv.remindedAt) return false;
@@ -2240,9 +2302,12 @@ function sweepFollowups() {
     }).slice(0, 10);
     for (const inv of dueInvs) {
       try {
-        const res = await sendAutomation('invoice_reminder', { invoice: publicInvoice(inv) });
-        if (res && res.sent) { inv.remindedAt = new Date().toISOString(); inv.reminderCount = (inv.reminderCount || 0) + 1; audit(null, 'invoice.reminder', inv.id, 'automatic one-shot 48h reminder emailed to ' + inv.customerEmail); dirty = true; }
-      } catch (err) { console.error('invoice reminder failed', inv.id, err.message); }
+        const parts = invoiceReminderDraftParts(inv);
+        inv.reminderDraft = { kind: 'reminder48', channel: 'email', to: parts.to, subject: parts.subject, text: parts.text, status: 'draft', createdAt: new Date().toISOString(), sentAt: null };
+        inv.remindedAt = new Date().toISOString();
+        audit(null, 'reminder.drafted', inv.id, 'one-shot 48h reminder drafted (NOT sent) for ' + parts.to + ' — filed on the invoice; Gabriel sends it with his tap');
+        dirty = true;
+      } catch (err) { console.error('invoice reminder draft failed', inv.id, err.message); }
     }
     if (dirty) save();
   })().catch(e => console.error('followup sweep failed', e.message));
@@ -3415,7 +3480,8 @@ function cartRescueRow(c, now, archived) {
   const row = { id: c.id, status: c.status, customerName: c.customerName || '', customerEmail: c.customerEmail || (c.customer && c.customer.email) || '', customerPhone: c.customerPhone || '', total, depositDue: cartSplit(c, Math.round(total * 100)).depositCents / 100, createdAt: c.createdAt || '', ageDays: isNaN(createdMs) ? 0 : Math.max(0, Math.floor((now - createdMs) / 86400000)), remindedAt: c.remindedAt || null, manualReminders: Number(c.manualReminderCount) || 0, link: cartLink(c), textedAt: c.lastManualTextAt || null, manualTexts: Number(c.manualTextCount) || 0, archivedAt: c.archivedAt || null };
   // v129: the ready-to-copy reminder text rides ONLY on live rows — an
   // archived cart gets no reminder channel of any kind.
-  if (!archived) Object.assign(row, { textReminder: cartReminderText(c) });
+  // v138: the 48h reminder DRAFT rides live rows under the same rule.
+  if (!archived) Object.assign(row, { textReminder: cartReminderText(c), reminderDraft: c.reminderDraft || null });
   return row;
 }
 function cartRescueRows() {
@@ -9064,7 +9130,7 @@ async function handleRequest(req, res) {
     if (!f) return send(res, 404, { error: 'follow-up not found' });
     if (f.status !== 'draft') return send(res, 400, { error: 'this follow-up is already ' + f.status });
     f.status = 'sent'; f.sentAt = new Date().toISOString();
-    audit(user, 'estimate.followup_sent', r.id, 'week ' + f.week + (f.kind === 'final' ? ' (final)' : '') + ' follow-up marked sent by Gabriel \u2014 the system itself sent nothing');
+    audit(user, 'estimate.followup_sent', r.id, (f.kind === 'reminder48' ? '48h reminder draft' : 'week ' + f.week + (f.kind === 'final' ? ' (final)' : '') + ' follow-up') + ' marked sent by Gabriel \u2014 the system itself sent nothing');
     save(); return send(res, 200, { ok: true, followUp: f });
   }
   if (p === '/api/admin/estimates/cleanup-closed' && req.method === 'POST') {
@@ -9460,7 +9526,10 @@ async function handleRequest(req, res) {
   }
   if (p === '/api/admin/invoices' && req.method === 'GET') {
     if (!requireRole(user, ['admin'], res)) return;
-    return send(res, 200, { invoices: (db.invoices || []).slice().reverse().map(publicInvoice) });
+    // v138: the admin list also carries the 48h reminder DRAFT —
+    // admin surface only; publicInvoice (the customer's view) never
+    // exposes it.
+    return send(res, 200, { invoices: (db.invoices || []).slice().reverse().map(inv => Object.assign(publicInvoice(inv), { reminderDraft: inv.reminderDraft || null })) });
   }
   const invAdminMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/(send|cancel|mark-paid|remind)$/);
   if (invAdminMatch && req.method === 'POST') {
@@ -9544,6 +9613,22 @@ async function handleRequest(req, res) {
     audit(user, 'deposit.resync', inv.id, out.changed ? ('re-stamped by Gabriel from the paid deposit invoice: ' + out.stamped.join(' · ')) : 'checked by Gabriel — order ' + out.requestId + ' already in sync, nothing stamped');
     save();
     return send(res, 200, { ok: true, changed: out.changed, stamped: out.stamped, invoiceId: out.invoiceId, requestId: out.requestId, cartId: out.cartId, invoice: publicInvoice(inv) });
+  }
+  // ---------- v138: mark the 48h reminder DRAFT as sent ----------
+  // Gabriel copied the draft, sent it himself and taps this to close
+  // the loop. This endpoint SENDS NOTHING, exactly like the v132
+  // estimate follow-up mark-sent.
+  const invDraftSentMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/reminder-draft\/sent$/);
+  if (invDraftSentMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const inv = (db.invoices || []).find(x => x.id === invDraftSentMatch[1]);
+    if (!inv) return send(res, 404, { error: 'invoice not found' });
+    if (!inv.reminderDraft) return send(res, 404, { error: 'this invoice has no reminder draft' });
+    if (inv.reminderDraft.status !== 'draft') return send(res, 400, { error: 'this reminder draft is already ' + inv.reminderDraft.status });
+    inv.reminderDraft.status = 'sent'; inv.reminderDraft.sentAt = new Date().toISOString();
+    audit(user, 'reminder.draft_sent', inv.id, '48h reminder draft marked sent by Gabriel — the system itself sent nothing');
+    save();
+    return send(res, 200, { ok: true, reminderDraft: inv.reminderDraft });
   }
   const invPutMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)$/);
   if (invPutMatch && req.method === 'PUT') {
@@ -12527,11 +12612,13 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   }
 
   // v108: one-tap MANUAL cart reminder — the rescue panel's button. It
-  // fires the EXACT mechanism the 48h sweep uses (sendAutomation
-  // 'cart_reminder' with publicCart — same channel, same template), and
-  // on a successful send it stamps the SAME c.remindedAt the sweep
-  // checks, so a cart rescued by hand never gets a second, automatic
-  // reminder (the stamp-sharing rule the invoice reminder already uses).
+  // fires sendAutomation 'cart_reminder' with publicCart (same channel,
+  // same template the 48h sweep is built from), and on a successful
+  // send it stamps the SAME c.remindedAt the sweep checks, so a cart
+  // rescued by hand never gets a second reminder (the stamp-sharing
+  // rule the invoice reminder already uses). v138: since the sweep
+  // only DRAFTS now, this button is the one place the reminder email
+  // actually sends — on Gabriel's tap.
   // No 48h wait: the tap IS Gabriel's decision. One tap = one send.
   const cartRemindMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/remind$/);
   if (cartRemindMatch && req.method === 'POST') {
@@ -12552,14 +12639,30 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     }
     return send(res, 200, { ok: true, sent: !!(automation && automation.sent), automation, cart: publicCart(c) });
   }
+  // v138: mark the 48h reminder DRAFT as sent — Gabriel copied the
+  // draft, sent it himself (his tap, his channel) and taps this to
+  // close the loop. This endpoint SENDS NOTHING, exactly like the
+  // v132 estimate follow-up mark-sent.
+  const cartDraftSentMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/reminder-draft\/sent$/);
+  if (cartDraftSentMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const c = cartsOf().find(x => x.id === cartDraftSentMatch[1]);
+    if (!c) return send(res, 404, { error: 'cart not found' });
+    if (!c.reminderDraft) return send(res, 404, { error: 'this cart has no reminder draft' });
+    if (c.reminderDraft.status !== 'draft') return send(res, 400, { error: 'this reminder draft is already ' + c.reminderDraft.status });
+    c.reminderDraft.status = 'sent'; c.reminderDraft.sentAt = new Date().toISOString();
+    audit(user, 'reminder.draft_sent', c.id, '48h reminder draft marked sent by Gabriel — the system itself sent nothing');
+    save();
+    return send(res, 200, { ok: true, reminderDraft: c.reminderDraft });
+  }
   // v110: the rescue panel's TEXT channel — the "Copy text" tap lands
   // here. This endpoint SENDS NOTHING: Gabriel copies the ready text
   // (cartReminderText, in the GET payload) and sends it himself through
   // Google Voice. The tap only STAMPS the cart — manualTextCount +
   // lastManualTextAt + audit — so the panel can show "Texted · date".
   // The stamp is INDEPENDENT of the email channel on purpose: it does
-  // NOT set c.remindedAt, so the 48h sweep can still send its one-shot
-  // email reminder to a texted cart, and the email flow is untouched.
+  // NOT set c.remindedAt, so the 48h sweep can still draft its one-shot
+  // email reminder for a texted cart, and the email flow is untouched.
   const cartRemindTextMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/remind-text$/);
   if (cartRemindTextMatch && req.method === 'POST') {
     if (!requireRole(user, ['admin'], res)) return;
