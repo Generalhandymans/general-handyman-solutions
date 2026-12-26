@@ -40,19 +40,41 @@ function save() {
       db.cloudGate = { blocked: true, since: (db.cloudGate && db.cloudGate.since) || new Date().toISOString(), error: cloudLoadError };
       console.error('supabase save BLOCKED (v101 M24): boot load failed — refusing to overwrite the cloud state with local data. Admin override: POST /api/admin/cloud-gate/override');
       try { fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db, null, 2)); fs.renameSync(DATA_FILE + '.tmp', DATA_FILE); } catch (e) {} // v101 (BAJA-24): atomic replace — a crash mid-write can no longer corrupt data.json
-      return;
+      return Promise.resolve(false); // v139.5: NOT durably persisted (gate) — callers that verify see the truth
     }
     const payload = JSON.stringify(db);
-    sbQueue = sbQueue.then(() => fetch(SB_URL + '/rest/v1/ghs_state', {
+    // v139.5: the flush promise resolves true ONLY when the upsert is
+    // ACKed — a failed push resolves false (and lands in db.saveError)
+    // instead of vanishing. The queue itself still never rejects, so
+    // one failed save never wedges the saves behind it.
+    const flush = sbQueue.then(() => fetch(SB_URL + '/rest/v1/ghs_state', {
       method: 'POST',
       headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' },
       body: JSON.stringify([{ key: 'app', value: JSON.parse(payload), updated_at: new Date().toISOString() }])
-    }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); if (db.saveError) delete db.saveError; })
-    .catch(e => { console.error('supabase save failed', e.message); db.saveError = { at: new Date().toISOString(), message: String((e && e.message) || e).slice(0, 200) }; })); // v101: save failures are admin-visible, not console-only
-    return;
+    }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); if (db.saveError) delete db.saveError; return true; })
+    .catch(e => { console.error('supabase save failed', e.message); db.saveError = { at: new Date().toISOString(), message: String((e && e.message) || e).slice(0, 200) }; return false; })); // v101: save failures are admin-visible, not console-only
+    sbQueue = flush.then(() => {});
+    return flush;
   }
-  try { fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db, null, 2)); fs.renameSync(DATA_FILE + '.tmp', DATA_FILE); if (db.saveError) delete db.saveError; } // v101 (BAJA-24): atomic replace
-  catch (e) { db.saveError = { at: new Date().toISOString(), message: String((e && e.message) || e).slice(0, 200) }; console.error('local save failed', e.message); }
+  try { fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db, null, 2)); fs.renameSync(DATA_FILE + '.tmp', DATA_FILE); if (db.saveError) delete db.saveError; return Promise.resolve(true); } // v101 (BAJA-24): atomic replace
+  catch (e) { db.saveError = { at: new Date().toISOString(), message: String((e && e.message) || e).slice(0, 200) }; console.error('local save failed', e.message); return Promise.resolve(false); }
+}
+// v139.5: a WO write answers success ONLY when the change is durably
+// persisted. The Dec 25 photos loss: Gabriel attached 6 job photos to
+// WO-DA4614, the endpoint answered 200 and the page rendered them —
+// but that write never landed in permanent storage, so the photos
+// lived only in the serving instance's memory and evaporated at the
+// next deploy restart (the address, persisted earlier, survived; the
+// loss was discovered after the v139.4 editors ran, but no editor
+// caused it — every WO write handler merges onto the stored record
+// in place). A caller whose write does not persist now hears a 502
+// and retries, instead of trusting a success that a restart erases.
+// The mutation stays in memory, so the next successful save carries
+// it — a 502 here never loses the change either.
+async function saveOrFail(res) {
+  const ok = await save();
+  if (!ok) { send(res, 502, { error: 'the change could not be saved to permanent storage — please retry' }); return false; }
+  return true;
 }
 async function loadFromSupabase() {
   if (!SB_URL || !SB_KEY) { cloudLoadState = 'local'; return; }
@@ -10714,7 +10736,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     if (!wo) return send(res, 404, { error: 'work order not found' });
     const fresh = !wo.shareToken;
     const token = ensureWoShareToken(wo);
-    if (fresh) audit(user, 'workorder.share_link', wo.id, 'worker link minted — ' + wo.title);
+    if (fresh) { audit(user, 'workorder.share_link', wo.id, 'worker link minted — ' + wo.title); if (!(await saveOrFail(res))) return; } // v139.5: a minted link that does not persist is a dead link at the next restart — say so
     return send(res, 200, { ok: true, url: appBase() + '/work/' + token, token, workOrder: pubWorkOrder(wo, false) });
   }
   // v139.1: Gabriel attaches the client's job reference photos to a WO
@@ -10727,14 +10749,14 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     const wo = workOrdersOf().find(x => x.id === woAdminPhotosMatch[1]);
     if (!wo) return send(res, 404, { error: 'work order not found' });
     const b = await readBody(req);
-    if (b.clear === true) { wo.photos = []; wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.photos_clear', wo.id, 'job reference photos cleared — ' + wo.title); save(); return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) }); }
+    if (b.clear === true) { wo.photos = []; wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.photos_clear', wo.id, 'job reference photos cleared — ' + wo.title); if (!(await saveOrFail(res))) return; return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) }); }
     const add = (Array.isArray(b.photos) ? b.photos : []).filter(isPhotoDataUrl);
     if (!add.length) return send(res, 400, { error: 'no valid photos (image data URLs)' });
     const cur = (Array.isArray(wo.photos) ? wo.photos : []).filter(isPhotoDataUrl);
     wo.photos = cur.concat(add).slice(0, 6);
     wo.updatedAt = new Date().toISOString();
     audit(user, 'workorder.photos_add', wo.id, add.length + ' job reference photo(s) attached — ' + wo.photos.length + ' total — ' + wo.title);
-    save();
+    if (!(await saveOrFail(res))) return; // v139.5: the Dec 25 loss was THIS write reporting success without persisting
     return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) });
   }
   const woAdminMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)$/);
@@ -10743,6 +10765,13 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     const wo = workOrdersOf().find(x => x.id === woAdminMatch[1]);
     if (!wo) return send(res, 404, { error: 'work order not found' });
     const b = await readBody(req);
+    // v139.5 MERGE CONTRACT: this handler (and every WO write path)
+    // mutates the STORED record in place, field by field — it never
+    // rebuilds the WO from the request body or from a projection.
+    // Fields a given PATCH does not name (photos, shareToken,
+    // customerPrice, history, linkage, coords) are preserved by
+    // construction; the v139.5 regression block pins that, and
+    // saveOrFail below pins that the merged result PERSISTED.
     if (b.paymentType === 'cash' || b.paymentType === 'app') { wo.paymentType = b.paymentType; audit(user, 'workorder.payment_type', wo.id, 'payment type -> ' + wo.paymentType); }
     // v139.2: Gabriel edits the SITE fields of an existing WO — the
     // create form was the only place address/city/dueDate could be
@@ -10804,7 +10833,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
       if (!WO_STATUSES.includes(b.status)) return send(res, 400, { error: 'unknown status — use one of: ' + WO_STATUSES.join(', ') });
       if (b.status !== wo.status) setWorkOrderStatus(wo, b.status, user);
     }
-    save();
+    if (!(await saveOrFail(res))) return; // v139.5: verified persistence for every WO edit (site/time, steps/materials, status, dispatcher, payment type)
     return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) });
   }
   if (p === '/api/dispatch/work-orders' && req.method === 'GET') {
@@ -10830,7 +10859,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     if (!wo) return send(res, 404, { error: 'work order not found' });
     if (wo.dispatcherId && wo.dispatcherId !== user.id) return send(res, 403, { error: 'not your work order' });
     const b = await readBody(req);
-    if ((b.paymentType === 'cash' || b.paymentType === 'app') && b.status === undefined) { wo.paymentType = b.paymentType; wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.payment_type', wo.id, 'payment type -> ' + wo.paymentType); save(); return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, true) }); }
+    if ((b.paymentType === 'cash' || b.paymentType === 'app') && b.status === undefined) { wo.paymentType = b.paymentType; wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.payment_type', wo.id, 'payment type -> ' + wo.paymentType); if (!(await saveOrFail(res))) return; return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, true) }); }
     if (b.paymentType === 'cash' || b.paymentType === 'app') wo.paymentType = b.paymentType;
     if (!WO_STATUSES.includes(b.status)) return send(res, 400, { error: 'unknown status — use one of: ' + WO_STATUSES.join(', ') });
     if (wo.status === 'cerrada') return send(res, 400, { error: 'a closed work order can only be reopened by Gabriel' });
@@ -10842,7 +10871,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
       audit(user, 'workorder.assign', wo.id, 'claimed from the unassigned pool — ' + wo.title);
     }
     if (b.status !== wo.status) setWorkOrderStatus(wo, b.status, user);
-    save();
+    if (!(await saveOrFail(res))) return; // v139.5
     return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, true) });
   }
 
