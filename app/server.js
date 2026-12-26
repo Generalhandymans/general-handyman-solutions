@@ -4223,7 +4223,7 @@ function convertCartToRequest(c, payInfo) {
   const itemsTxt = c.items.map(it => it.name + ' ×' + it.qty).join(' + ');
   const isDeposit = Number(payInfo.depositCents) > 0 && Number(payInfo.balanceCents) > 0 && Number(payInfo.totalCents) > 0;
   const totalCents = isDeposit ? Math.round(Number(payInfo.totalCents)) : Math.round(Number(payInfo.amountCents) || 0);
-  const r = { id: linkId('GHS'), customerId, customerName: cust.name || c.customerName || '', customerEmail: email, customerPhone: cust.phone || c.customerPhone || '', service: itemsTxt.slice(0, 120), description: 'Cart order ' + c.id + ' — ' + c.items.map(it => it.name + ' ×' + it.qty + ' @ ' + usd(it.unitPrice)).join('; ') + (c.note ? ' Team note: ' + c.note : ''), city: cust.city || '', address: cust.address || '', when: cust.when || '', estimateType: 'menu', membership: c.memberApplied ? 'member' : 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: '', estimate: null, soldByWorkerId: c.soldByWorkerId || null, source: c.source || null, menuOrder: { cartId: c.id, items: c.items.map(it => { const o = { serviceId: it.serviceId, name: it.name, qty: it.qty, price: it.unitPrice }; if (it.custom) { o.custom = true; o.kind = it.kind; } return o; }), totals: { list: c.listTotal, member: c.memberTotal, due: totalCents / 100 } }, photos: [], messages: [{ from: 'customer', name: cust.name || 'Customer', text: isDeposit ? 'Ordered from cart ' + c.id + ' — booking deposit paid: ' + usd(Number(payInfo.depositCents) / 100) + ' of ' + usd(totalCents / 100) + '. Balance ' + usd(Number(payInfo.balanceCents) / 100) + ' due at completion.' : 'Ordered from cart ' + c.id + ' and paid in full: ' + usd(totalCents / 100) + '.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
+  const r = { id: linkId('GHS'), customerId, customerName: cust.name || c.customerName || '', customerEmail: email, customerPhone: cust.phone || c.customerPhone || '', service: itemsTxt.slice(0, 120), description: 'Cart order ' + c.id + ' — ' + c.items.map(it => it.name + ' ×' + it.qty + ' @ ' + usd(it.unitPrice)).join('; ') + (c.note ? ' Team note: ' + c.note : ''), city: cust.city || '', address: cust.address || '', when: cust.when || '', estimateType: 'menu', membership: c.memberApplied ? 'member' : 'none', estimateDue: 0, status: 'New', quote: null, quoteNote: '', estimate: null, soldByWorkerId: c.soldByWorkerId || null, source: c.source || null, menuOrder: { cartId: c.id, items: c.items.map(it => { const o = { serviceId: it.serviceId, name: it.name, qty: it.qty, price: it.unitPrice }; if (it.custom) { o.custom = true; o.kind = it.kind; } return o; }), totals: { list: c.listTotal, member: c.memberTotal, due: totalCents / 100 } }, photos: (Array.isArray(c.assistantPhotos) ? c.assistantPhotos : []).filter(isPhotoDataUrl).slice(0, 6), messages: [{ from: 'customer', name: cust.name || 'Customer', text: isDeposit ? 'Ordered from cart ' + c.id + ' — booking deposit paid: ' + usd(Number(payInfo.depositCents) / 100) + ' of ' + usd(totalCents / 100) + '. Balance ' + usd(Number(payInfo.balanceCents) / 100) + ' due at completion.' : 'Ordered from cart ' + c.id + ' and paid in full: ' + usd(totalCents / 100) + '.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
   db.requests.push(r);
   createWorkOrderFromOrder(r, { title: r.service, scope: r.description, customerPrice: totalCents / 100, sourceLabel: 'Auto — paid cart ' + c.id });
   c.status = 'paid'; c.requestId = r.id; c.paidAt = new Date().toISOString();
@@ -5069,7 +5069,7 @@ function createWorkOrderFromOrder(r, opts) {
   const existing = db.workOrders.find(w => w.linkedRequestId === r.id);
   if (existing) { if (r.workOrderId !== existing.id) r.workOrderId = existing.id; return existing; }
   const now = new Date().toISOString();
-  const wo = { id: id('WO'), title: cleanText(opts.title || r.service || 'Work order', 160), scope: cleanText(opts.scope || r.description || '', 2000), name: r.customerName || '', sourceKind: 'manual', sourceLabel: cleanText(opts.sourceLabel || ('Auto \u2014 approved order ' + r.id), 80), city: r.city || '', address: r.address || '', onsiteContact: '', instructions: 'Take BEFORE and AFTER photos of the work and report back to Gabriel (the Team) when done.', dueDate: '', status: 'nueva', dispatcherId: '', linkedRequestId: r.id, linkedJobId: '', paymentType: 'app', customerPrice: Number(opts.customerPrice) > 0 ? money(opts.customerPrice) : null, offeredBy: null, attachment: null, threadDispatcherId: '', createdBy: 'system', createdByName: 'System \u2014 approval', createdByRole: 'admin', lat: null, lng: null, autoFromApproval: true, history: [{ status: 'nueva', by: 'system', byName: 'System \u2014 approval', at: now }], createdAt: now, updatedAt: now };
+  const wo = { id: id('WO'), title: cleanText(opts.title || r.service || 'Work order', 160), scope: cleanText(opts.scope || r.description || '', 2000), name: r.customerName || '', sourceKind: 'manual', sourceLabel: cleanText(opts.sourceLabel || ('Auto \u2014 approved order ' + r.id), 80), city: r.city || '', address: r.address || '', onsiteContact: '', instructions: 'Take BEFORE and AFTER photos of the work and report back to Gabriel (the Team) when done.', photos: [...new Set([...(Array.isArray(r.photos) ? r.photos : []), ...((r.estimate && Array.isArray(r.estimate.photos)) ? r.estimate.photos : [])])].filter(isPhotoDataUrl).slice(0, 6), dueDate: '', status: 'nueva', dispatcherId: '', linkedRequestId: r.id, linkedJobId: '', paymentType: 'app', customerPrice: Number(opts.customerPrice) > 0 ? money(opts.customerPrice) : null, offeredBy: null, attachment: null, threadDispatcherId: '', createdBy: 'system', createdByName: 'System \u2014 approval', createdByRole: 'admin', lat: null, lng: null, autoFromApproval: true, history: [{ status: 'nueva', by: 'system', byName: 'System \u2014 approval', at: now }], createdAt: now, updatedAt: now };
   db.workOrders.push(wo);
   r.workOrderId = wo.id;
   audit(null, 'workorder.auto_create', wo.id, 'auto-generated from ' + (opts.sourceLabel || ('order ' + r.id)) + ' \u2014 client, address, scope and amounts copied exactly, nothing re-typed');
@@ -10339,6 +10339,11 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   function pubWorkOrder(wo, forDispatcher) {
     const out = { id: wo.id, title: wo.title, scope: wo.scope || '', name: wo.name || '', sourceKind: wo.sourceKind || 'manual', sourceLabel: wo.sourceLabel || '', city: wo.city || '', address: wo.address || '', onsiteContact: wo.onsiteContact || '', instructions: wo.instructions || '', dueDate: wo.dueDate || '', status: wo.status, dispatcherId: wo.dispatcherId || '', createdBy: wo.createdBy || '', createdByName: wo.createdByName || '', createdByRole: wo.createdByRole || '', attachment: wo.attachment ? { id: wo.attachment.id, name: wo.attachment.name, mime: wo.attachment.mime, url: '/api/dispatch/files/' + wo.attachment.id } : null, coords: (wo.lat != null && wo.lng != null && isFinite(Number(wo.lat)) && isFinite(Number(wo.lng))) ? { lat: Number(wo.lat), lng: Number(wo.lng) } : null, offerable: wo.lat != null && wo.lng != null, history: (wo.history || []).map(h => ({ status: h.status, by: h.by || '', byName: h.byName || '', at: h.at || '' })), createdAt: wo.createdAt, updatedAt: wo.updatedAt };
     if (!forDispatcher) out.linkedRequestId = wo.linkedRequestId || '';
+    // v139.1: the client's job reference photos ride the WO (data URLs,
+    // validated on the way in) — the admin card shows them and the
+    // public worker page renders them as the "Photos of the job"
+    // section. Job photos are scope, not contact/billing data.
+    out.photos = (Array.isArray(wo.photos) ? wo.photos : []).filter(isPhotoDataUrl).slice(0, 6);
     // v139: the worker share link rides the ADMIN projection only —
     // Gabriel is the one who hands it out. The dispatcher projection
     // never carries the token.
@@ -10390,6 +10395,12 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   }
   function woPublicScope(scope) {
     let s = String(scope || '');
+    // v139.1: drop the cart bookkeeping line ("Estimate built from
+    // cart CRT-…") wherever it rides — it is the request's internal
+    // origin note (the description approvedEstimateScope inherits),
+    // never worker content. The brief reads like the job, not like
+    // the system's paperwork (Gabriel: "poco descrito", 2026-12-25).
+    s = s.replace(/estimate built from cart\s+[\w-]+/gi, '');
     // Drop the approved-estimate header segment (it carries the total /
     // due-to-book / balance). cleanText flattens newlines, so the
     // header is matched as a run of text ending at the first item
@@ -10398,6 +10409,25 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     s = s.replace(/\$[\d,]+(\.\d{1,2})?/g, '');
     s = s.replace(/\s*[—–-]\s*(?=•)/g, ' ').replace(/[ \t]+[—–-][ \t]*$/gm, '').replace(/\s+([.,;:])/g, '$1').replace(/[ \t]{2,}/g, ' ').trim();
     return s;
+  }
+  // v139.1: the ITEMIZED shape of the public scope, for the redesigned
+  // worker page. An estimate-born scope rides as "• item × N" bullets
+  // behind a lead-in line (the request description); a manual scope is
+  // plain lines. Presentation only — nothing is invented: quantities
+  // above 1 stay, the trailing "× 1" clutter goes, and any leftover
+  // bookkeeping segment is dropped.
+  function woPublicScopeItems(scope) {
+    const clean = woPublicScope(scope);
+    if (!clean) return { lead: '', items: [] };
+    const parts = clean.split('•');
+    let lead = '', rawItems;
+    if (parts.length > 1) { lead = parts[0]; rawItems = parts.slice(1); }
+    else rawItems = clean.split('\n');
+    const book = /estimate built from cart|created from cart/i;
+    const tidy = (x) => x.replace(/\s*[×]\s*1\s*$/, '').replace(/\s+x\s+1\s*$/i, '').replace(/[\s—–:\-]+$/, '').trim();
+    const items = rawItems.map(tidy).filter(x => x && !book.test(x));
+    lead = book.test(lead) ? '' : tidy(lead);
+    return { lead, items };
   }
   function woVisibleToDispatcher(wo, dispatcher) { return !wo.dispatcherId || wo.dispatcherId === dispatcher.id; }
   async function createWorkOrder(req, res, creator) {
@@ -10422,8 +10452,14 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     if (creator.role === 'dispatcher') dispatcherId = creator.id;
     else if (b.dispatcherId) { const d = db.users.find(u => u.id === b.dispatcherId && u.role === 'dispatcher'); if (!d) return send(res, 400, { error: 'unknown dispatcher' }); dispatcherId = d.id; }
     else if (threadDispatcherId) dispatcherId = threadDispatcherId; // a file activated from a dispatcher's channel lands on HIS plate by default
+    // v139.1 auto-carry: a manual WO linked to a source request
+    // inherits that request's client reference photos when none were
+    // attached directly — Gabriel never re-attaches by hand what the
+    // system already holds.
+    let woPhotos = (Array.isArray(b.photos) ? b.photos : []).filter(isPhotoDataUrl).slice(0, 6);
+    if (!woPhotos.length && creator.role === 'admin' && b.linkedRequestId) { const srcReq139 = (db.requests || []).find(x => x.id === String(b.linkedRequestId)); if (srcReq139) woPhotos = (Array.isArray(srcReq139.photos) ? srcReq139.photos : []).filter(isPhotoDataUrl).slice(0, 6); }
     const now = new Date().toISOString();
-    const wo = { id: id('WO'), title, scope: cleanText(b.scope, 2000), name: cleanText(b.name, 120), sourceKind: attachment ? 'file' : 'manual', sourceLabel: cleanText(b.sourceLabel, 80), city: cleanText(b.city, 80), address: cleanText(b.address, 300), onsiteContact: cleanText(b.onsiteContact, 120), instructions: cleanText(b.instructions, 2000), dueDate: cleanDate(b.dueDate), status: 'nueva', dispatcherId, linkedRequestId: creator.role === 'admin' ? cleanText(b.linkedRequestId, 60) : '', linkedJobId: '', paymentType: b.paymentType === 'cash' ? 'cash' : 'app', customerPrice: Number(b.customerPrice) > 0 ? money(b.customerPrice) : null, offeredBy: null, attachment, threadDispatcherId, createdBy: creator.id, createdByName: creator.name || '', createdByRole: creator.role, lat: null, lng: null, history: [{ status: 'nueva', by: creator.id, byName: creator.name || '', at: now }], createdAt: now, updatedAt: now };
+    const wo = { id: id('WO'), title, scope: cleanText(b.scope, 2000), name: cleanText(b.name, 120), sourceKind: attachment ? 'file' : 'manual', sourceLabel: cleanText(b.sourceLabel, 80), city: cleanText(b.city, 80), address: cleanText(b.address, 300), onsiteContact: cleanText(b.onsiteContact, 120), instructions: cleanText(b.instructions, 2000), dueDate: cleanDate(b.dueDate), status: 'nueva', dispatcherId, linkedRequestId: creator.role === 'admin' ? cleanText(b.linkedRequestId, 60) : '', linkedJobId: '', paymentType: b.paymentType === 'cash' ? 'cash' : 'app', customerPrice: Number(b.customerPrice) > 0 ? money(b.customerPrice) : null, offeredBy: null, attachment, photos: woPhotos, threadDispatcherId, createdBy: creator.id, createdByName: creator.name || '', createdByRole: creator.role, lat: null, lng: null, history: [{ status: 'nueva', by: creator.id, byName: creator.name || '', at: now }], createdAt: now, updatedAt: now };
     workOrdersOf().push(wo);
     await workOrderCoords(wo); // stamp the site coordinates at birth when the address geocodes
     audit(creator, 'workorder.create', wo.id, title + (attachment ? ' — from channel file ' + attachment.id + ' (' + attachment.name + ')' : '') + (dispatcherId ? ' — plate: ' + dispatcherId : ' — unassigned') + (wo.lat != null ? ' — site geocoded' : ' — NO site coordinates: cannot be offered'));
@@ -10656,6 +10692,26 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     const token = ensureWoShareToken(wo);
     if (fresh) audit(user, 'workorder.share_link', wo.id, 'worker link minted — ' + wo.title);
     return send(res, 200, { ok: true, url: appBase() + '/work/' + token, token, workOrder: pubWorkOrder(wo, false) });
+  }
+  // v139.1: Gabriel attaches the client's job reference photos to a WO
+  // from its admin card — the same data-URL photo shape requests carry
+  // (isPhotoDataUrl is the gate; max 6, the request-photo cap). The
+  // public worker page renders them as "Photos of the job".
+  const woAdminPhotosMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)\/photos$/);
+  if (woAdminPhotosMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const wo = workOrdersOf().find(x => x.id === woAdminPhotosMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    const b = await readBody(req);
+    if (b.clear === true) { wo.photos = []; wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.photos_clear', wo.id, 'job reference photos cleared — ' + wo.title); save(); return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) }); }
+    const add = (Array.isArray(b.photos) ? b.photos : []).filter(isPhotoDataUrl);
+    if (!add.length) return send(res, 400, { error: 'no valid photos (image data URLs)' });
+    const cur = (Array.isArray(wo.photos) ? wo.photos : []).filter(isPhotoDataUrl);
+    wo.photos = cur.concat(add).slice(0, 6);
+    wo.updatedAt = new Date().toISOString();
+    audit(user, 'workorder.photos_add', wo.id, add.length + ' job reference photo(s) attached — ' + wo.photos.length + ' total — ' + wo.title);
+    save();
+    return send(res, 200, { ok: true, workOrder: pubWorkOrder(wo, false) });
   }
   const woAdminMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)$/);
   if (woAdminMatch && req.method === 'PATCH') {
@@ -11486,34 +11542,73 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   function workGoneHtml() {
     return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Work order — General Handyman Solutions</title></head>'
       + '<body style="margin:0;font-family:system-ui;background:#0a0a0c;color:#e8e8ea;padding:32px 20px;text-align:center">'
+      + '<img src="/logo-header.png" alt="General Handyman Solutions" style="width:min(320px,82vw);height:auto">'
       + '<h2 style="color:#e42535">This work order link is not valid</h2>'
       + '<p style="color:#9a9aa2">Check the link from the Team, or call/text (707) 862-3773.</p></body></html>';
   }
+  // v139.1 (Gabriel, 2026-12-25): the page is PRESENTED like the public
+  // estimate page — the real cap logo in the brand band, the WO number
+  // + status as pills, section cards, the scope as a clean checklist,
+  // the client's reference photos as tappable thumbnails, the pay card
+  // prominent, and the business line in the footer. Still server-
+  // rendered, READ-ONLY, no scripts, no forms — and the v139 field
+  // wall is untouched: no client name, price, totals, deposit, contact
+  // channels or membership text can ride this page.
   function workOrderPageHtml(wo, view, langOverride) {
     const es = langOverride === 'es';
     const L = es
-      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Qué hay que hacer', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', teamNotes: 'Notas del Equipo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
-      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'What to do', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', teamNotes: 'Team notes', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
-    const scopeHtml = escMail(woPublicScope(wo.scope)).replace(/\n/g, '<br>');
+      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Pasos para completar', reqNote: 'Todos los ítems son requeridos', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', teamNotes: 'Notas del Equipo', photosJobH: 'Fotos del trabajo', photosJobAlt: 'Foto del trabajo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
+      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'Steps to complete', reqNote: 'All items are required', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', teamNotes: 'Team notes', photosJobH: 'Photos of the job', photosJobAlt: 'Job photo', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
+    const sc = woPublicScopeItems(wo.scope);
+    const photos = (Array.isArray(wo.photos) ? wo.photos : []).filter(isPhotoDataUrl).slice(0, 6);
     const addrLine = [wo.address, wo.city].filter(Boolean).join(' · ');
     const mapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([wo.address, wo.city].filter(Boolean).join(', '));
     const card = 'background:#17171b;border:1px solid #2a2a31;border-radius:14px;padding:14px 16px;margin-top:12px';
     const lbl = 'font-size:11px;letter-spacing:.08em;color:#ff9aa2;font-weight:700;text-transform:uppercase';
+    // Gabriel's second correction (2026-12-25): "dont prioritize the
+    // post — all items are required." When the WO title IS the first
+    // scope item (the estimate-born pattern: the title was lifted from
+    // the first cart line), the lone title must NOT headline the job —
+    // the headline becomes the FULL item set, every item at the same
+    // size and weight, so no item reads as "the main one."
+    const titleNorm139 = String(wo.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const titleIsFirstItem139 = sc.items.length > 1 && titleNorm139 !== '' && titleNorm139 === sc.items[0].trim().toLowerCase().replace(/\s+/g, ' ');
+    const headline139 = titleIsFirstItem139
+      ? '<div style="margin-top:6px">' + sc.items.map(it => '<div style="font-size:22px;font-weight:800;line-height:1.3">' + escMail(it) + '</div>').join('') + '</div>'
+      : '<div style="font-size:24px;font-weight:800;line-height:1.25;margin-top:4px">' + escMail(wo.title) + '</div>';
     let h = '<!doctype html><html lang="' + (es ? 'es' : 'en') + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>' + escMail(wo.id) + ' — General Handyman Solutions</title>'
-      + '<style>html,body{background:#0a0a0c}</style></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#e8e8ea;background:#0a0a0c">'
-      + '<div style="background:#0b0b0b;color:#fff;padding:16px 20px;border-radius:20px 20px 0 0"><div style="font-size:19px;font-weight:bold">General Handyman Solutions</div><div style="color:#e42535;font-size:13px">Fairfield • Vacaville • Vallejo • Solano County</div></div>'
+      + '<style>html,body{background:#0a0a0c}.woitems{list-style:none;margin:8px 0 2px;padding:0}.woitems li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #232329}.woitems li:last-child{border-bottom:0;padding-bottom:2px}.woitems .ck{flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:#e42535;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;margin-top:1px}.woitems .tx{line-height:1.45}</style></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#e8e8ea;background:#0a0a0c">'
+      + '<div style="background:#0b0b0b;color:#fff;padding:16px 20px;border-radius:20px 20px 0 0"><img src="/logo-header.png" alt="General Handyman Solutions" style="width:min(320px,82vw);height:auto;display:block"><div style="color:#e42535;font-size:13px;margin-top:8px">Fairfield • Vacaville • Vallejo • Solano County</div></div>'
       + '<div style="background:#17171b;border:1px solid #2a2a31;border-top:0;border-radius:0 0 20px 20px;padding:18px 20px">'
-      + '<div style="' + lbl + '">' + L.wo + ' · ' + escMail(wo.id) + (wo.status && L.status[wo.status] ? ' · ' + L.status[wo.status] : '') + '</div>'
-      + '<div style="font-size:23px;font-weight:800;line-height:1.25;margin-top:4px">' + escMail(wo.title) + '</div>';
-    if (addrLine) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.site + '</div><div style="font-size:17px;font-weight:700;margin-top:3px">' + escMail(addrLine) + '</div><div style="margin-top:6px"><a href="' + mapsUrl + '" style="color:#ff9aa2;font-size:14px">' + L.maps + ' →</a></div></div>';
-    if (view.whenText) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.when + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(view.whenText) + '</div></div>';
-    if (scopeHtml) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.scope + '</div><div style="margin-top:5px;line-height:1.5">' + scopeHtml + '</div></div>';
-    if (wo.onsiteContact) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.contact + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(wo.onsiteContact) + '</div></div>';
-    if (view.pay > 0) h += '<div style="background:#101013;border:2px solid #e42535;border-radius:14px;padding:14px 16px;margin-top:12px"><div style="' + lbl + '">' + L.pay + '</div><div style="font-size:30px;font-weight:800;line-height:1.15">' + usd(view.pay) + '</div><div style="color:#a49d93;font-size:13px">' + (wo.paymentType === 'cash' ? L.payCash : L.payApp) + '</div></div>';
+      + '<div style="' + lbl + '">' + L.wo + '</div>'
+      + headline139
+      + '<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span style="background:#101013;border:1px solid #3a3a41;color:#e8e8ea;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;letter-spacing:.03em">' + escMail(wo.id) + '</span>'
+      + (wo.status && L.status[wo.status] ? '<span style="background:#e42535;color:#fff;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase">' + L.status[wo.status] + '</span>' : '') + '</div>';
+    if (addrLine) h += '<div style="' + card + '"><div style="' + lbl + '">📍 ' + L.site + '</div><div style="font-size:17px;font-weight:700;margin-top:3px">' + escMail(addrLine) + '</div><div style="margin-top:6px"><a href="' + mapsUrl + '" style="color:#ff9aa2;font-size:14px">' + L.maps + ' →</a></div></div>';
+    if (view.whenText) h += '<div style="' + card + '"><div style="' + lbl + '">🗓 ' + L.when + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(view.whenText) + '</div></div>';
+    if (photos.length) h += '<div style="' + card + '"><div style="' + lbl + '">📷 ' + L.photosJobH + '</div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' + photos.map((ph, i) => '<a href="' + ph + '" target="_blank" rel="noopener" style="width:31%;min-width:120px"><img src="' + ph + '" alt="' + L.photosJobAlt + ' ' + (i + 1) + '" style="width:100%;border-radius:10px;border:1px solid #2a2a31;display:block"></a>').join('') + '</div></div>';
+    // Gabriel's format, corrected (2026-12-25): the STEPS TO COMPLETE
+    // are the work order's OWN scope items — exactly those items and
+    // nothing more ("the order is the 3 items"). The photo/report-back
+    // requirement is NOT a step of the work: it rides as its OWN card
+    // right below (as in v139). The WO's own photo instruction lives
+    // in that card; a non-photo instruction rides as Team notes under
+    // the steps.
+    const instr139 = String(wo.instructions || '');
+    const instrPhoto139 = /photo|foto/i.test(instr139);
+    h += '<div style="' + card + '"><div style="' + lbl + '">🔧 ' + L.scope + '</div>';
+    h += '<div style="margin-top:4px;font-size:13px;font-weight:600;color:#c9c4bc">' + L.reqNote + '</div>';
+    if (sc.lead) h += '<div style="margin-top:6px;line-height:1.5">' + escMail(sc.lead) + '</div>';
+    if (sc.items.length) h += '<ol class="woitems">' + sc.items.map((it, i) => '<li><span class="ck">' + (i + 1) + '</span><span class="tx">' + escMail(it) + '</span></li>').join('') + '</ol>';
+    if (instr139 && !instrPhoto139) h += '<div style="margin-top:8px;line-height:1.5"><span style="' + lbl + '">' + L.teamNotes + '</span><br>' + escMail(instr139) + '</div>';
+    h += '</div>';
     h += '<div style="' + card + '"><div style="' + lbl + '">📸 ' + L.photosH + '</div>'
-      + (wo.instructions ? '<div style="margin-top:5px;line-height:1.5">' + escMail(wo.instructions) + '</div>' : '')
+      + (instr139 && instrPhoto139 ? '<div style="margin-top:5px;line-height:1.5">' + escMail(instr139) + '</div>' : '')
       + '<div style="margin-top:5px;line-height:1.5;color:#c9c4bc">' + L.photosBody + '</div></div>';
-    h += '<p style="color:#a49d93;font-size:13px;margin-top:16px">' + L.questions + '</p></div></body></html>';
+    if (wo.onsiteContact) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.contact + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(wo.onsiteContact) + '</div></div>';
+    if (view.pay > 0) h += '<div style="background:#101013;border:2px solid #e42535;border-radius:14px;padding:16px;margin-top:12px"><div style="' + lbl + '">' + L.pay + '</div><div style="font-size:32px;font-weight:800;line-height:1.15">' + usd(view.pay) + '</div><div style="color:#a49d93;font-size:13px">' + (wo.paymentType === 'cash' ? L.payCash : L.payApp) + '</div></div>';
+    h += '<p style="color:#a49d93;font-size:13px;margin-top:16px;border-top:1px solid #2a2a31;padding-top:12px">' + L.questions + '</p></div>'
+      + '<p style="text-align:center;color:#6d6d75;font-size:12px;margin-top:12px">General Handyman Solutions · (707) 862-3773</p></body></html>';
     return h;
   }
   const workPageMatch = p.match(/^\/work\/([\w-]+)$/);

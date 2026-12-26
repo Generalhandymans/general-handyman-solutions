@@ -5808,6 +5808,11 @@ function woCardHtml125(wo, S, side) {
   // the public /work/<token> brief link for this WO. Admin side only:
   // the token rides the admin projection, never the dispatcher's.
   if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="woShareLink125(\'' + wo.id + '\')">🔗 ' + (wo.workerLink ? 'Copy worker link' : 'Get worker link') + '</button>' + (wo.workerLink ? ' <span class="mut" style="word-break:break-all">' + escHtml(wo.workerLink) + '</span>' : '') + '</div>';
+  // v139.1: the client's job reference photos — Gabriel attaches them
+  // here (they ride the WO and render on the worker page as "Photos of
+  // the job"). Admin side only, same audience as the share link.
+  if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="document.getElementById(\'wophin-' + wo.id + '\').click()">📷 Add job photos (' + ((wo.photos || []).length) + '/6)</button><input id="wophin-' + wo.id + '" type="file" accept="image/*" multiple style="display:none" onchange="woPhotosAdd125(\'' + wo.id + '\',this)">'
+    + ((wo.photos || []).length ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + wo.photos.map(function(u){ return '<img src="' + u + '" alt="" style="width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #2a2a31">'; }).join('') + '</div>' : '') + '</div>';
   if (side === 'dispatch') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="escalate125(\'wo\',\'' + wo.id + '\')">' + S.escBtn + '</button></div>';
   x += '<div id="womap-' + side + '-' + wo.id + '" style="display:none;margin-top:8px"></div>';
   return x + '</div>';
@@ -5893,6 +5898,19 @@ async function woShareLink125(woId){
     alert(ok ? 'Worker link copied:\n' + (d.url || '') : (d.url || ''));
     loadAdminWorkOrders125();
   } catch (e) { alert(e.message || 'failed'); }
+}
+// v139.1: attach the client's job reference photos to a WO — images go
+// through the app's resize-to-data-URL helper; the server validates
+// (isPhotoDataUrl) and caps at 6.
+async function woPhotosAdd125(woId, input){
+  const files = Array.prototype.slice.call((input && input.files) || []);
+  if (!files.length) return;
+  const urls = [];
+  for (const f of files) { try { const u = await fileToDataUrl(f); if (u) urls.push(u); } catch (e) {} }
+  if (input) input.value = '';
+  if (!urls.length) { alert('No photos could be read'); return; }
+  try { await api('/api/admin/work-orders/' + woId + '/photos', { method: 'POST', body: JSON.stringify({ photos: urls }) }); loadAdminWorkOrders125(); }
+  catch (e) { alert(e.message || 'failed'); }
 }
 // ---------- v125 Part 6 (client): "Send it to Gabriel" + the books ----------
 // One tap on any dispatcher surface escalates the case; the server
