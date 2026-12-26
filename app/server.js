@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 // v131: PayPal Invoicing API client (env-credentialed; see paypal.js).
-const { paypalConfigured, paypalWebhookConfigured, paypalCreateAndSendInvoice, paypalGetInvoice, paypalVerifyWebhook } = require('./paypal');
+const { paypalConfigured, paypalWebhookConfigured, paypalCreateAndSendInvoice, paypalGetInvoice, paypalVerifyWebhook, paypalCreateOrder, paypalGetOrder, paypalCaptureOrder, paypalOrderCapture } = require('./paypal');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -5069,6 +5069,14 @@ function normalizeEstimate(input, request) {
   // v44 (pay in full): the amount due to book defaults to the FULL total —
   // Gabriel still overrides it by hand in the builder whenever he wants.
   const est = { items, options, selectedOption, asap, discountPct, credit, memberDiscount: !!raw.memberDiscount,
+    // v135 (Gabriel, 2026-12-25): the payment RAIL is Gabriel's choice at
+    // send time, recorded ON the estimate as first-class data — 'paypal'
+    // or 'stripe'. The customer never picks: the deposit page shows ONLY
+    // this rail. '' = never assigned → behaves as Stripe (everything
+    // pre-v135). A re-save that doesn't mention the rail keeps the one
+    // already on the estimate.
+    payRail: (raw.payRail === 'paypal' || raw.payRail === 'stripe') ? raw.payRail
+      : (request && request.estimate && (request.estimate.payRail === 'paypal' || request.estimate.payRail === 'stripe') ? request.estimate.payRail : ''),
     // v126 (Gabriel, 2026-12-17): estimates he orders made (vendor/B2B
     // payment-link style) NEVER carry the HomeCare join promo. The
     // builder sets this flag; the estimate page and the member
@@ -5153,7 +5161,9 @@ function createInvoiceRecord(f) {
     items: f.items || [], subtotal: f.subtotal || 0, discount: f.discount || 0, total: f.total || 0,
     status: f.status || 'draft', notes: f.notes || '', dueDate: f.dueDate || '',
     payMode: INVOICE_PAY_MODES.includes(f.payMode) ? f.payMode : 'stripe',
-    docKind: f.docKind === 'view' ? 'view' : 'invoice', vendor: !!f.vendor,
+    // v135: the estimate's payment rail, stamped at creation ('' = none).
+    payRail: (f.payRail === 'paypal' || f.payRail === 'stripe') ? f.payRail : '',
+    docKind: f.docKind === 'view' ? 'view' : 'invoice', vendor: !!f.vendor, fromEstimate: !!f.fromEstimate,
     paypalLink: cleanPaypalLink(f.paypalLink || ''), paypalInvoiceId: '', paypalNumber: '', paypalStatus: '', paypalAmount: null, paypalRecipientEmail: '', paypalSyncedAt: null,
     createdAt: new Date().toISOString(), sentAt: f.sentAt || null, paidAt: null, paidMethod: '', paidAmount: 0, stripeSessionId: ''
   };
@@ -5178,6 +5188,99 @@ function settleInvoicePaidFromPayPal(inv, source) {
   if (paidJob) { accrueCaptainOverride(paidJob); jobTimelineMarkPaid(paidJob); }
   fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
   return true;
+}
+// ---------- v134: PayPal Checkout on the estimate payment step ----------
+// Gabriel's order (2026-12-25): TWO payment options on the SAME page —
+// card via Stripe (the classic block) and PayPal. The payment step of
+// an estimate approval lives on the deposit invoice the approval
+// creates (invoiceFromEstimate), so the PayPal option rides THAT page,
+// scoped to estimate-born invoices only — regular admin invoices keep
+// exactly the behavior they always had. The checkout itself is the
+// PayPal Orders API (paypal.js): no emailed invoice, no customer email
+// needed, money lands in the GHS PayPal balance the same day.
+function estimateBornInvoice(inv) {
+  if (!inv) return false;
+  if (inv.fromEstimate) return true;
+  // Born before the flag existed: estimate approvals stamped the notes.
+  return !!inv.requestId && /approved estimate/i.test(inv.notes || '');
+}
+// ---------- v135: the estimate's payment rail (Gabriel, 2026-12-25) ----------
+// v134 put both rails on the deposit page and let the CUSTOMER pick.
+// Gabriel corrected the design the same day: "el cliente no va a tener
+// opción — nosotros damos la opción." The rail is chosen by Gabriel
+// when he SENDS the estimate ("Enviar estimado por PayPal" / "Enviar
+// estimado por Stripe"), recorded on the estimate itself (payRail),
+// and the public payment page shows ONLY that rail. The invoice the
+// approval creates carries the stamp; the estimate stays the source of
+// truth, so a rail set on the estimate rules even over a stale stamp.
+// '' (never assigned) = Stripe behavior — every pre-v135 estimate and
+// invoice behaves exactly as it always has.
+function invoicePayRail(inv) {
+  if (!inv) return '';
+  if (inv.payRail === 'paypal' || inv.payRail === 'stripe') return inv.payRail;
+  if (inv.requestId) {
+    const r = (db.requests || []).find(x => x.id === inv.requestId);
+    if (r && r.estimate && (r.estimate.payRail === 'paypal' || r.estimate.payRail === 'stripe')) return r.estimate.payRail;
+  }
+  return '';
+}
+// The estimate's deposit invoice: the FIRST estimate-born invoice on
+// the request (the approval creates it before any other can exist) —
+// the same record the admin list projects as estimateInvoice.
+function estimateDepositInvoice(r) {
+  if (!r) return null;
+  return (db.invoices || []).find(x => x.requestId === r.id && estimateBornInvoice(x) && x.status !== 'cancelled') || null;
+}
+// Push the estimate's rail onto its live deposit invoice so the SAME
+// public link flips rails without resending anything. A PAID deposit
+// is a fact of history and is never touched.
+function syncEstimateRailToInvoice(r) {
+  if (!r || !r.estimate) return null;
+  const rail = (r.estimate.payRail === 'paypal' || r.estimate.payRail === 'stripe') ? r.estimate.payRail : '';
+  const inv = estimateDepositInvoice(r);
+  if (!inv || inv.status === 'paid') return inv || null;
+  if ((inv.payRail || '') !== rail) {
+    inv.payRail = rail;
+    if (rail !== 'paypal') inv.paypalOrderId = ''; // leaving PayPal retires the stamped checkout order (v134 stale-order rule)
+  }
+  return inv;
+}
+// Settle an invoice as PAID from a completed PayPal Checkout capture.
+// Same side effects as every other rail (admin + customer notices,
+// captain accrual, job timeline, invoice_paid automation) plus the
+// PayPal references recorded verbatim on the invoice.
+function settleInvoicePaidFromPayPalCheckout(inv, cap) {
+  if (!inv || inv.status === 'paid') return false;
+  inv.status = 'paid'; inv.paidAt = new Date().toISOString();
+  inv.paidMethod = 'paypal';
+  inv.paidAmount = (cap && cap.amount !== null && cap.amount !== undefined) ? cap.amount : inv.total;
+  if (cap && cap.captureId) inv.paypalCaptureId = cap.captureId;
+  if (cap && cap.payerEmail) inv.paypalPayerEmail = cap.payerEmail;
+  notifyAdmins('payment', 'Invoice ' + inv.id + ' PAID via PayPal checkout (' + usd(inv.paidAmount) + ') from ' + (inv.customerName || inv.customerEmail || '') + '.');
+  const cust = inv.customerId && db.users.find(x => x.id === inv.customerId);
+  if (cust) notify(cust.id, 'payment', 'Your invoice ' + inv.id + ' ($' + Number(inv.paidAmount).toFixed(2) + ') was paid via PayPal. Thank you!', '/invoice/' + inv.id);
+  audit(null, 'invoice.paypal_checkout_paid', inv.id, usd(inv.paidAmount) + ' · order ' + (inv.paypalOrderId || '') + ' · capture ' + (inv.paypalCaptureId || ''));
+  const paidJob = (inv.jobId && db.jobs.find(x => x.id === inv.jobId)) || (inv.requestId && db.jobs.find(x => x.requestId === inv.requestId));
+  if (paidJob) { accrueCaptainOverride(paidJob); jobTimelineMarkPaid(paidJob); }
+  fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
+  return true;
+}
+// Verify + settle an invoice from its stamped PayPal order — the ONLY
+// path that marks a PayPal checkout paid, used by the return redirect
+// and the webhook alike. Nothing is trusted from the browser or the
+// event payload: the order is re-read from the PayPal API, an APPROVED
+// order is captured server-side, and the capture must be COMPLETED
+// for EXACTLY the invoice's current total (the Stripe discipline).
+async function settleInvoiceFromPaypalOrder(inv, orderId) {
+  if (!inv || inv.status === 'paid') return false;
+  if (!orderId || !inv.paypalOrderId || orderId !== inv.paypalOrderId) { notifyAdmins('payment', 'Invoice ' + inv.id + ': a PayPal order (' + (orderId || 'none') + ') tried to settle it but is NOT the order on record — refused.'); return false; }
+  let order = await paypalGetOrder(orderId);
+  if (order.status === 'APPROVED') order = await paypalCaptureOrder(orderId);
+  if (order.status !== 'COMPLETED') return false;
+  const cap = paypalOrderCapture(order);
+  if (!cap || cap.status !== 'COMPLETED' || cap.amount === null) return false;
+  if (Math.round(cap.amount * 100) !== Math.round(Number(inv.total) * 100)) { notifyAdmins('payment', 'Invoice ' + inv.id + ' PayPal amount mismatch: the capture collected ' + usd(cap.amount) + ' but the invoice totals ' + usd(inv.total) + ' — NOT marked paid. Review the books.'); return false; }
+  return settleInvoicePaidFromPayPalCheckout(inv, cap);
 }
 // v131: copy a PayPal API read into the registry fields, verbatim.
 function applyPaypalRegistry(inv, reg) {
@@ -5296,7 +5399,8 @@ function invoicePageHtml(inv, langOverride, notice) {
       schedPickDate: 'Pick a preferred date first.', schedSending: 'Sending…',
       questions: 'Questions? Text or call (707) 862-3773.',
       titleDoc: 'Document', viewOnly: 'View only', viewOnlyNote: 'This is a view-only document — no payment is due on this page.', docOnlyNote: 'Document only — no payment is collected on this page.',
-      payWithPaypal: 'Pay {amt} with PayPal', paypalPending: 'The Team will send your PayPal payment link for this invoice shortly.'
+      payWithPaypal: 'Pay {amt} with PayPal', paypalPending: 'The Team will send your PayPal payment link for this invoice shortly.',
+      orWord: 'or', paypalFailedNote: 'Your PayPal payment did not complete — nothing was charged. You can try again right here on this page.'
     },
     es: {
       titleInv: 'Factura', billedTo: 'Facturado a', due: 'Vence', thDesc: 'Descripción', thQty: 'Cant.', thEach: 'Precio', thLine: 'Importe',
@@ -5314,7 +5418,8 @@ function invoicePageHtml(inv, langOverride, notice) {
       schedPickDate: 'Elige primero una fecha preferida.', schedSending: 'Enviando…',
       questions: '¿Preguntas? Manda un texto o llama al (707) 862-3773.',
       titleDoc: 'Documento', viewOnly: 'Solo vista', viewOnlyNote: 'Este es un documento de solo vista — no hay pago en esta página.', docOnlyNote: 'Solo documento — en esta página no se cobra ningún pago.',
-      payWithPaypal: 'Pagar {amt} con PayPal', paypalPending: 'El Equipo te enviará en breve el link de pago de PayPal de esta factura.'
+      payWithPaypal: 'Pagar {amt} con PayPal', paypalPending: 'El Equipo te enviará en breve el link de pago de PayPal de esta factura.',
+      orWord: 'o', paypalFailedNote: 'Tu pago con PayPal no se completó — no se hizo ningún cargo. Puedes intentarlo de nuevo aquí mismo en esta página.'
     }
   };
   const initLang = (langOverride === 'es' || langOverride === 'en') ? langOverride : invoiceMailLang(inv);
@@ -5332,6 +5437,9 @@ function invoicePageHtml(inv, langOverride, notice) {
   const badge = isViewDoc ? ['#26262a', '#a49d93'] : ({ unpaid: ['#2a0d10', '#ff9aa2'], paid: ['#0b2013', '#2fbf71'], overdue: ['#2a0d10', '#ff9aa2'], cancelled: ['#26262a', '#a49d93'] }[displayStatus] || ['#26262a', '#a49d93']);
   const payable = ['draft', 'sent', 'overdue'].includes(pub.status);
   const payMode = pub.payMode;
+  // v135: on an estimate-born invoice, Gabriel's rail rules this page —
+  // 'paypal' shows ONLY PayPal, anything else shows ONLY the card block.
+  const rail135 = estimateBornInvoice(inv) ? invoicePayRail(inv) : '';
   const tipTotalCents = Math.round(pub.total * 100);
   const tipBtnStyle = 'padding:10px 16px;border:1px solid #33333b;border-radius:999px;background:#1b1b1f;color:#e8e8ea;font-weight:700;cursor:pointer;font-size:14px';
   const stripePayBlock = payable
@@ -5363,6 +5471,15 @@ function invoicePageHtml(inv, langOverride, notice) {
     + 'document.querySelector(\".tipBtn\").click();'
     + 'document.getElementById(\"payBtn\").onclick=async()=>{var m=document.getElementById(\"payMsg\");m.textContent=OPENING;try{var r=await fetch(\"/api/invoices/' + pub.id + '/pay\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({tipCents:tipCents,lang:' + jsonScript(initLang) + '})});var d=await r.json();if(!r.ok)throw new Error(d.error||FAILED);location.href=d.url;}catch(e){m.textContent=e.message;}};</scr' + 'ipt>'
     : (pub.status === 'paid' ? '<p style="background:#0b2013;border:1px solid #1d5c38;border-radius:10px;padding:12px">' + S.paidFull + '</p>' : '<p style="color:#a49d93">' + fillS(S.isStatus, { s: String(statusLabel).toLowerCase() }) + '</p>');
+  // v134 built PayPal Checkout on this page; v135 (Gabriel's design
+  // correction) makes it the ONLY option when the estimate's rail is
+  // PayPal — no card block, no "or", no customer choice. The button
+  // charges exactly the invoice total (tips stay on the card rail) and
+  // finishes on PayPal's own site, then returns here.
+  const paypalCheckoutBlock = (payable && payMode === 'stripe' && !isViewDoc && rail135 === 'paypal' && paypalConfigured())
+    ? '<button id="ppBtn" style="background:#0070ba;color:#fff;border:0;border-radius:999px;padding:14px 28px;font-weight:700;font-size:16px;cursor:pointer;width:100%">' + fillS(S.payWithPaypal, { amt: usd(pub.total) }) + '</button><p id="ppMsg" style="color:#a49d93"></p>'
+    + '<script>document.getElementById("ppBtn").onclick=async()=>{var m=document.getElementById("ppMsg");m.textContent=' + jsonScript(S.opening) + ';try{var r=await fetch("/api/invoices/' + pub.id + '/paypal-checkout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});var d=await r.json();if(!r.ok)throw new Error(d.error||' + jsonScript(S.failed) + ');location.href=d.url;}catch(e){m.textContent=e.message;}};</scr' + 'ipt>'
+    : '';
   // v131: the mode decides what (if anything) can be paid on this page.
   // document → nothing (status line only). paypal → ONLY this invoice's
   // own PayPal link. stripe → the classic block above. A paid invoice
@@ -5374,6 +5491,10 @@ function invoicePageHtml(inv, langOverride, notice) {
   else if (payMode === 'paypal') payBlock = payable && pub.paypalLink
     ? '<a href="' + escMail(pub.paypalLink) + '" target="_blank" rel="noopener" style="display:block;text-align:center;background:#0070ba;color:#fff;border:0;border-radius:999px;padding:14px 28px;font-weight:700;font-size:16px;text-decoration:none">' + fillS(S.payWithPaypal, { amt: usd(pub.total) }) + '</a>'
     : '<p style="color:#a49d93">' + S.paypalPending + '</p>';
+  // v135: a PayPal-rail estimate shows ONLY the PayPal block — if the
+  // API is somehow unconfigured it degrades to the "Team will send
+  // your PayPal link" note, NEVER to a silent Stripe substitution.
+  else if (rail135 === 'paypal') payBlock = paypalCheckoutBlock || ('<p style="color:#a49d93">' + S.paypalPending + '</p>');
   else payBlock = stripePayBlock;
   // Scheduling request (added 2026-10-12): shown on the paid confirmation.
   // This is a REQUEST, not a booking — Gabriel confirms the final schedule
@@ -5401,6 +5522,8 @@ function invoicePageHtml(inv, langOverride, notice) {
   const other21 = initLang === 'es' ? 'en' : 'es';
   const noticeHtml = notice === 'cancelled'
     ? '<div style="background:#221a05;border:1px solid #6b5518;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:14.5px">' + S.cancelledNote + '</div>'
+    : notice === 'paypal-failed'
+    ? '<div style="background:#221a05;border:1px solid #6b5518;border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:14.5px">' + S.paypalFailedNote + '</div>'
     : '';
   const docTitle = isViewDoc ? S.titleDoc : S.titleInv;
   return '<!doctype html><html lang="' + initLang + '"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + docTitle + ' ' + escMail(pub.id) + ' — General Handyman Solutions</title>'
@@ -6470,7 +6593,10 @@ function invoiceFromEstimate(r) {
     notes: depositMode
       ? 'Deposit for approved estimate ' + r.id + ' (job total ' + usd(norm.total) + '). Balance at completion: ' + usd(e.balanceDue) + '.'
       : 'Auto-created from your approved estimate (' + r.id + '). Due to book: ' + usd(e.bookingDue) + ' • Balance at completion: ' + usd(e.balanceDue) + '.',
-    dueDate: '', payMode: 'stripe', sentAt: new Date().toISOString()
+    dueDate: '', payMode: 'stripe', fromEstimate: true,
+    // v135: the deposit inherits the rail Gabriel set on the estimate.
+    payRail: (e.payRail === 'paypal' || e.payRail === 'stripe') ? e.payRail : '',
+    sentAt: new Date().toISOString()
   });
   return inv;
 }
@@ -8699,7 +8825,13 @@ async function handleRequest(req, res) {
         est.sentAt = new Date().toISOString();
         if (!est.validUntil) est.validUntil = defaultEstimateValidUntil();
         est.remindedAt = null;
+        // v135: the rail rides the save/send too (the builder's rail
+        // control writes it into the estimate payload; a top-level
+        // payRail in the body wins). If a deposit invoice is already
+        // live and unpaid, the same link follows the rail.
+        if (b.payRail === 'paypal' || b.payRail === 'stripe') est.payRail = b.payRail;
         r.estimate = est; r.quote = est.total; r.status = 'Quoted'; r.quoteNote = b.note || '';
+        syncEstimateRailToInvoice(r);
         armEstimateFollowUps(r);
         r.messages = r.messages || [];
         const totalText = '$' + est.total.toFixed(2);
@@ -8767,6 +8899,37 @@ async function handleRequest(req, res) {
     if (['Declined', 'Closed', 'Cancelled'].includes(r.status)) r.status = 'Quoted';
     audit(user, 'estimate.reactivate', r.id, 'reactivated from the database by Gabriel \u2014 fresh 30-day validity + a new weekly follow-up plan');
     save(); return send(res, 200, { ok: true, request: r });
+  }
+  // ---------- v135: set / change the estimate's payment rail ----------
+  // Gabriel's rail, recorded ON the estimate: 'paypal' or 'stripe'.
+  // Changeable while the deposit is unpaid — the SAME live link flips
+  // (the deposit invoice is re-stamped; nothing is resent, the client
+  // is never re-asked). A paid deposit locks the rail forever: what
+  // already landed (e.g. a Stripe deposit) stays exactly as recorded.
+  const estRailMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate\/pay-rail$/);
+  if (estRailMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const r = db.requests.find(x => x.id === estRailMatch[1]);
+    if (!r) return send(res, 404, { error: 'request not found' });
+    if (!r.estimate) return send(res, 400, { error: 'this request has no estimate to set a rail on' });
+    const b = await readBody(req);
+    const rail = b.payRail;
+    if (rail !== 'paypal' && rail !== 'stripe') return send(res, 400, { error: 'payRail must be "paypal" or "stripe"' });
+    const depInv = estimateDepositInvoice(r);
+    if (depInv && depInv.status === 'paid') return send(res, 400, { error: 'the deposit on this estimate is already paid (' + (depInv.paidMethod || 'recorded') + ') — the rail is locked' });
+    const prevRail = r.estimate.payRail || '';
+    r.estimate.payRail = rail;
+    const inv = syncEstimateRailToInvoice(r);
+    // Leaving Stripe with a pay session already stamped: expire it at
+    // Stripe (best-effort, the PUT-invoice rule) so the old card door
+    // cannot complete behind the new rail.
+    if (inv && rail === 'paypal' && inv.paySessionId) {
+      const staleSid = inv.paySessionId; inv.paySessionId = '';
+      if (stripeReady()) { try { await stripeApi('/checkout/sessions/' + staleSid + '/expire', {}); } catch (e) {} }
+    }
+    audit(user, 'estimate.pay_rail', r.id, 'rail ' + (prevRail || '(unset)') + ' → ' + rail + (inv ? ' · deposit invoice ' + inv.id + ' re-stamped — the same live link now collects by ' + rail : ' · no deposit invoice yet — the approval will inherit the rail'));
+    save();
+    return send(res, 200, { ok: true, payRail: rail, request: r, invoiceId: inv ? inv.id : null });
   }
   const fuSentMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate\/followups\/(\d+)\/sent$/);
   if (fuSentMatch && req.method === 'POST') {
@@ -9271,6 +9434,9 @@ async function handleRequest(req, res) {
         const staleSid = inv.paySessionId; inv.paySessionId = '';
         if (stripeReady()) { try { await stripeApi('/checkout/sessions/' + staleSid + '/expire', {}); } catch (e) {} }
       }
+      // v134: same stale-order rule for a stamped PayPal checkout order
+      // — it was created for the OLD total, so it can no longer settle.
+      if (inv.paypalOrderId && Math.round(Number(inv.total) * 100) !== prevTotalC) inv.paypalOrderId = '';
       if (b.customerName !== undefined) { const n = cleanText(b.customerName, 120); if (n) inv.customerName = n; }
       if (b.customerEmail !== undefined) {
         inv.customerEmail = cleanText(b.customerEmail, 160).toLowerCase();
@@ -9289,6 +9455,7 @@ async function handleRequest(req, res) {
       if (b.payMode !== undefined && INVOICE_PAY_MODES.includes(b.payMode) && b.payMode !== invoicePayMode(inv)) {
         inv.payMode = b.payMode;
         if (inv.paySessionId) { const staleSid = inv.paySessionId; inv.paySessionId = ''; if (stripeReady()) { try { await stripeApi('/checkout/sessions/' + staleSid + '/expire', {}); } catch (e) {} } }
+        inv.paypalOrderId = ''; // v134: a mode switch retires any stamped PayPal checkout order too
       }
       if (b.paypalLink !== undefined) inv.paypalLink = cleanPaypalLink(b.paypalLink);
       if (b.vendor !== undefined) inv.vendor = b.vendor === true;
@@ -12274,16 +12441,19 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
       const estItems = (c.items || []).map(it => ({ description: it.name, qty: it.qty, unitPrice: asMember ? it.memberUnit : it.unitPrice, type: it.custom ? (it.kind === 'material' ? 'material' : 'labor') : (Number(it.memberUnit) < Number(it.unitPrice) ? 'labor' : 'material') }));
       const effTotal = asMember ? c.memberTotal : c.listTotal;
       const bookingDue = cartSplit(c, Math.round(effTotal * 100)).depositCents / 100;
-      const est = normalizeEstimate({ items: estItems, bookingDue, noMemberPromo: vendor, validUntil: defaultEstimateValidUntil() }, null);
+      // v135: Gabriel picks the rail AS he sends — "Enviar estimado por
+      // PayPal" or "Enviar estimado por Stripe" (b.payRail). It is born
+      // on the estimate; the customer never sees the other rail.
+      const est = normalizeEstimate({ items: estItems, bookingDue, noMemberPromo: vendor, validUntil: defaultEstimateValidUntil(), payRail: (b.payRail === 'paypal' || b.payRail === 'stripe') ? b.payRail : '' }, null);
       est.sentAt = new Date().toISOString(); // v132: a Builder estimate is born sent (Gabriel sends the link) — its follow-up plan arms now
       const r = { id: linkId('GHS'), customerId: '', customerName: c.customerName || '', customerEmail: c.customerEmail || '', customerPhone: c.customerPhone || '', service: (c.items && c.items[0] ? c.items[0].name : '') || '', description: 'Estimate built from cart ' + c.id + (c.note ? ' — ' + c.note : ''), city: '', address: '', when: '', estimateType: 'menu', membership: asMember ? 'member' : 'none', estimateDue: 0, status: 'Quoted', quote: null, quoteNote: '', estimate: est, photos: [], teamCreated: true, fromCartId: c.id, messages: [{ from: 'team', name: 'General Handyman Solutions Team', text: 'Estimate ' + 'created from cart ' + c.id + ' — review it in the Builder flow and send the link to the customer.', at: new Date().toISOString() }], createdAt: new Date().toISOString() };
       if (r.customerEmail) { const cu = db.users.find(u => u.role === 'customer' && u.email === r.customerEmail); if (cu) r.customerId = cu.id; }
       db.requests.unshift(r);
       armEstimateFollowUps(r);
-      stampDoc('estimate', r.id, '');
-      audit(user, 'cart.document', c.id, 'estimate ' + r.id + ' · ' + usd(est.total) + ' · due to book ' + usd(est.bookingDue));
+      stampDoc('estimate', r.id, est.payRail || '');
+      audit(user, 'cart.document', c.id, 'estimate ' + r.id + ' · ' + usd(est.total) + ' · due to book ' + usd(est.bookingDue) + (est.payRail ? ' · rail ' + est.payRail : ''));
       save();
-      return send(res, 201, { ok: true, document: { kind: 'estimate', id: r.id, link: estimatePageLink(r), total: est.total, bookingDue: est.bookingDue, balanceDue: est.balanceDue }, cart: publicCart(c) });
+      return send(res, 201, { ok: true, document: { kind: 'estimate', id: r.id, link: estimatePageLink(r), total: est.total, bookingDue: est.bookingDue, balanceDue: est.balanceDue, payRail: est.payRail || '' }, cart: publicCart(c) });
     }
     const norm = normalizeInvoice({ items: docItems, discount: 0 });
     if (!(norm.total > 0)) return send(res, 400, { error: 'the cart total must be over $0' });
@@ -12833,6 +13003,9 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     // pays on its own PayPal link, never here.
     if (inv.docKind === 'view' || invoicePayMode(inv) === 'document') return send(res, 400, { error: 'this is a view-only document — no payment is taken on it' });
     if (invoicePayMode(inv) === 'paypal') return send(res, 400, { error: 'this invoice is paid through PayPal — use the PayPal link on the invoice' });
+    // v135: an estimate Gabriel sent by PayPal collects ONLY through
+    // PayPal — the card rail is closed for it here too, not just hidden.
+    if (estimateBornInvoice(inv) && invoicePayRail(inv) === 'paypal') return send(res, 400, { error: 'this estimate is paid through PayPal — use the PayPal button on the invoice' });
     if (!stripeReady()) return send(res, 400, { error: 'online payments are not connected yet — text/call (707) 862-3773 to pay another way' });
     try {
       const body = await readBody(req);
@@ -12855,6 +13028,42 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
       save();
       return send(res, 200, { url: s.url, amount: inv.total + tipCents / 100, tip: tipCents / 100 });
     } catch (e) { console.error('invoice checkout failed', e.message); return send(res, 502, { error: 'payment service error — try again in a minute' }); }
+  }
+  // ---------- v134: PayPal Checkout for the estimate payment step ----------
+  // v135 gate: ONLY estimates Gabriel sent by PayPal (payRail) reach
+  // this rail — see invoicePayRail. The deposit invoice an estimate
+  // approval creates:
+  // builds a PayPal order for the invoice's exact total, stamps it on
+  // the invoice (the return path settles ONLY against this stamp), and
+  // sends the customer to PayPal's approval page. PayPal returns them
+  // to the invoice page, which captures + settles server-side.
+  const invPaypalCkMatch = p.match(/^\/api\/invoices\/([\w-]+)\/paypal-checkout$/);
+  if (invPaypalCkMatch && req.method === 'POST') {
+    if (checkoutCreateBlocked(req)) return send(res, 429, { error: 'too many checkout attempts — try again in a few minutes' }); // v101 (M20)
+    const inv = (db.invoices || []).find(x => x.id === invPaypalCkMatch[1]);
+    if (!inv) return send(res, 404, { error: 'invoice not found' });
+    if (inv.status === 'paid') return send(res, 400, { error: 'this invoice is already paid' });
+    if (inv.status === 'cancelled') return send(res, 400, { error: 'this invoice was cancelled — contact the Team' });
+    if (inv.docKind === 'view' || invoicePayMode(inv) === 'document') return send(res, 400, { error: 'this is a view-only document — no payment is taken on it' });
+    if (invoicePayMode(inv) === 'paypal') return send(res, 400, { error: 'this invoice is paid through its PayPal invoice link — use the PayPal button on the invoice' });
+    if (!estimateBornInvoice(inv)) return send(res, 400, { error: 'PayPal checkout is offered on estimate deposits — text/call (707) 862-3773 to pay another way' });
+    // v135: PayPal checkout exists ONLY on estimates Gabriel sent by
+    // PayPal. A Stripe-rail (or never-assigned) estimate never offers
+    // it — the rail is the Team's choice at send time, not the client's.
+    if (invoicePayRail(inv) !== 'paypal') return send(res, 400, { error: 'this estimate was sent for card payment — PayPal checkout is not offered on it' });
+    if (!paypalConfigured()) return send(res, 400, { error: 'PayPal is not connected yet — text/call (707) 862-3773 and the Team will take it from there' });
+    try {
+      const ord = await paypalCreateOrder({
+        amount: inv.total,
+        referenceId: inv.id,
+        description: 'Invoice ' + inv.id + ' — General Handyman Solutions',
+        returnUrl: appBase() + '/invoice/' + inv.id + '?paypal=return',
+        cancelUrl: appBase() + '/invoice/' + inv.id + '?paypal=cancel'
+      });
+      inv.paypalOrderId = ord.orderId; // the invoice page verifies THIS order on its ?paypal=return landing
+      save();
+      return send(res, 200, { url: ord.approveUrl, amount: inv.total });
+    } catch (e) { console.error('paypal checkout create failed', e.message); return send(res, 502, { error: 'PayPal is unavailable right now — try again in a minute, or text/call (707) 862-3773' }); }
   }
   if (p === '/api/stripe/portal' && req.method === 'POST') {
     if (!user) return send(res, 401, { error: 'login required' });
@@ -12881,6 +13090,19 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     const type = String((ev && ev.event_type) || '');
     const resId = ev && ev.resource && ev.resource.id;
     const inv = resId ? (db.invoices || []).find(x => x.paypalInvoiceId && x.paypalInvoiceId === resId) : null;
+    // v134: checkout events (only if Gabriel's webhook subscription
+    // includes them) settle through the same API re-read as the return
+    // path — the payload itself is never trusted for money. The order
+    // id rides in the resource id (CHECKOUT.*) or in the capture's
+    // related ids (PAYMENT.CAPTURE.COMPLETED).
+    let ckOrderId = '';
+    if (!inv && type.indexOf('CHECKOUT.') === 0) ckOrderId = resId || '';
+    else if (!inv && type === 'PAYMENT.CAPTURE.COMPLETED') { const rel = (ev.resource && ev.resource.supplementary_data && ev.resource.supplementary_data.related_ids) || {}; ckOrderId = rel.order_id || ''; }
+    const ckInv = ckOrderId ? (db.invoices || []).find(x => x.paypalOrderId && x.paypalOrderId === ckOrderId) : null;
+    if (ckInv) {
+      try { if (await settleInvoiceFromPaypalOrder(ckInv, ckOrderId)) save(); } catch (e) { console.error('paypal webhook checkout settle failed', ckInv.id, e.message); }
+      return send(res, 200, { ok: true });
+    }
     if (inv) {
       if (type === 'INVOICING.INVOICE.PAID' || type === 'INVOICING.INVOICE.UPDATED') {
         try { const reg = await paypalGetInvoice(inv.paypalInvoiceId); applyPaypalRegistry(inv, reg); if (reg.paypalStatus === 'PAID' || reg.paypalStatus === 'MARKED_AS_PAID') settleInvoicePaidFromPayPal(inv, 'paypal webhook'); } catch (e) { console.error('paypal webhook sync failed', inv.id, e.message); }
@@ -13001,6 +13223,17 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
         const sess = await stripeGet('/checkout/sessions/' + encodeURIComponent(invRetSessionId));
         if (sess && sess.id === invRetSessionId && sess.payment_status === 'paid') { if (settleInvoiceFromSession(inv, sess)) save(); }
       } catch (e) { console.error('invoice return verification failed', e.message); }
+    }
+    // v134: PayPal Checkout returns here too (?paypal=return&token=…)
+    // — the token must be the very order this invoice stamped, and the
+    // settle re-reads + captures it through the PayPal API before
+    // anything is marked paid. A cancel lands with ?paypal=cancel and
+    // settles nothing; an unverifiable return shows the failure note.
+    if (url.searchParams.get('paypal') === 'cancel' && inv.status !== 'paid') invNotice = 'cancelled';
+    const ppToken = url.searchParams.get('token') || '';
+    if (url.searchParams.get('paypal') === 'return' && ppToken && inv.paypalOrderId && ppToken === inv.paypalOrderId && paypalConfigured() && inv.status !== 'paid') {
+      try { if (await settleInvoiceFromPaypalOrder(inv, ppToken)) save(); else invNotice = 'paypal-failed'; }
+      catch (e) { console.error('paypal checkout return verification failed', e.message); invNotice = 'paypal-failed'; }
     }
     return send(res, 200, invoicePageHtml(inv, url.searchParams.get('lang'), invNotice));
   }

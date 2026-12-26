@@ -6,11 +6,13 @@
 // PayPal API. Credentials come from server env vars ONLY:
 //   PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_WEBHOOK_ID
 //   PAYPAL_ENV = 'sandbox' switches to the sandbox API (default: live).
+//   PAYPAL_API_BASE overrides the API base entirely (local test mocks
+//   only — production never sets it).
 // Nothing is hardcoded and nothing is committed. When the env vars are
 // absent, paypalConfigured() is false and every API feature degrades
 // gracefully — the manual payment-link field on the invoice keeps
 // working exactly as before.
-const PAYPAL_BASE = process.env.PAYPAL_ENV === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com';
+const PAYPAL_BASE = process.env.PAYPAL_API_BASE || (process.env.PAYPAL_ENV === 'sandbox' ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com');
 
 function paypalConfigured() {
   return !!(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET);
@@ -117,6 +119,66 @@ async function paypalGetInvoice(paypalId) {
   };
 }
 
+// ---------- v134: PayPal Checkout (Orders API) ----------
+// Gabriel's order (2026-12-25): the estimate's payment step must offer
+// TWO rails on the SAME page — card via Stripe and PayPal. This is the
+// Orders half of the API: the system creates an order for the exact
+// amount, sends the customer to PayPal's own approval page, and
+// captures when PayPal returns them APPROVED. Money lands in the GHS
+// PayPal balance the same day — no emailed invoice, no customer email
+// required (the invoicing flow above still exists for Modo B).
+async function paypalCreateOrder(opts) {
+  const o = opts || {};
+  const order = await paypalApi('POST', '/v2/checkout/orders', {
+    intent: 'CAPTURE',
+    purchase_units: [{
+      reference_id: String(o.referenceId || '').slice(0, 256),
+      custom_id: String(o.referenceId || '').slice(0, 127),
+      description: String(o.description || 'General Handyman Solutions').slice(0, 127),
+      amount: { currency_code: 'USD', value: Number(o.amount || 0).toFixed(2) }
+    }],
+    application_context: {
+      brand_name: 'General Handyman Solutions',
+      user_action: 'PAY_NOW',
+      shipping_preference: 'NO_SHIPPING',
+      return_url: String(o.returnUrl || ''),
+      cancel_url: String(o.cancelUrl || '')
+    }
+  });
+  const links = Array.isArray(order.links) ? order.links : [];
+  const approve = links.find(l => l.rel === 'approve') || links.find(l => l.rel === 'payer-action');
+  if (!order.id || !approve) throw new Error('PayPal did not return an approval link for the order');
+  return { orderId: order.id, status: order.status || '', approveUrl: approve.href };
+}
+
+async function paypalGetOrder(orderId) {
+  return paypalApi('GET', '/v2/checkout/orders/' + encodeURIComponent(orderId));
+}
+
+async function paypalCaptureOrder(orderId) {
+  return paypalApi('POST', '/v2/checkout/orders/' + encodeURIComponent(orderId) + '/capture', {});
+}
+
+// Flatten an order (from a GET or a capture response) into the capture
+// facts the system records: capture id, status, amount, payer email.
+// Returns null when the order carries no capture yet.
+function paypalOrderCapture(order) {
+  const units = (order && Array.isArray(order.purchase_units)) ? order.purchase_units : [];
+  for (const u of units) {
+    const caps = (u && u.payments && Array.isArray(u.payments.captures)) ? u.payments.captures : [];
+    if (caps.length) {
+      const c = caps[0];
+      return {
+        captureId: c.id || '',
+        status: c.status || '',
+        amount: (c.amount && c.amount.value !== undefined && c.amount.value !== '') ? Number(c.amount.value) : null,
+        payerEmail: (order.payer && order.payer.email_address) || ''
+      };
+    }
+  }
+  return null;
+}
+
 // Verify a webhook delivery with PayPal (the only trustworthy check —
 // the headers alone are never trusted). Requires PAYPAL_WEBHOOK_ID.
 async function paypalVerifyWebhook(headers, rawBody) {
@@ -135,4 +197,4 @@ async function paypalVerifyWebhook(headers, rawBody) {
   return !!(d && d.verification_status === 'SUCCESS');
 }
 
-module.exports = { paypalConfigured, paypalWebhookConfigured, paypalCreateAndSendInvoice, paypalGetInvoice, paypalVerifyWebhook, PAYPAL_BASE };
+module.exports = { paypalConfigured, paypalWebhookConfigured, paypalCreateAndSendInvoice, paypalGetInvoice, paypalVerifyWebhook, paypalCreateOrder, paypalGetOrder, paypalCaptureOrder, paypalOrderCapture, PAYPAL_BASE };

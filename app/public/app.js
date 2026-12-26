@@ -2192,7 +2192,12 @@ function estimateStatusBadgeHtml(r){
     var paid=r.estimateInvoice && r.estimateInvoice.status==='paid';
     label=paid?CU('estBadgePaid'):CU('estBadgeApproved'); color='#1a7f37';
   } else if(r.status==='Declined'){ label=CU('estBadgeDeclined'); color='#6b6762'; }
-  return ' <span class="pill" style="background:'+color+'">'+CU('estBadgeWord')+label+'</span>';
+  // v135: the rail rides the badge — Gabriel sees at a glance which
+  // estimates collect by PayPal and which by Stripe (unset = Stripe).
+  var railPill=r.estimate.payRail==='paypal'
+    ? ' <span class="pill" style="background:#0070ba">🅿️ PayPal</span>'
+    : ' <span class="pill" style="background:#635bff">💳 Stripe</span>';
+  return ' <span class="pill" style="background:'+color+'">'+CU('estBadgeWord')+label+'</span>'+railPill;
 }
 function copyEstimateLink(idv){
   var url=location.origin+'/estimate/'+idv;
@@ -2208,6 +2213,8 @@ function estimateBuilderHtml(r){
   const opts=(e && Array.isArray(e.options) && e.options.length>=2) ? e.options : null;
   const itemsB=opts ? opts[1].items : [{description:'', qty:1, unitPrice:'', type:'labor'}];
   const validDefault=new Date(Date.now()+30*24*3600*1000).toISOString().slice(0,10);
+  const rail135=(e && e.payRail==='paypal') ? 'paypal' : 'stripe';
+  const railPaid135=!!(r.estimateInvoice && r.estimateInvoice.status==='paid');
   return '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><h3 style="margin-top:0">Professional estimate builder</h3><p class="mut" style="margin-top:0">Customer email: <b>'+escHtml(r.customerEmail||'not on file')+'</b> • Customer total never goes to workers.</p>'
   + '<div style="margin:8px 0"><input id="estMenuSearch-'+r.id+'" placeholder="🔎 Add from your menu — search a service (goes in as a labor line)…" oninput="renderEstMenuPicker(\''+r.id+'\')"><div id="estMenuPicker-'+r.id+'"></div></div>'
   + '<label style="display:block;margin:6px 0"><input type="checkbox" id="estOpt2-'+r.id+'" '+(opts?'checked':'')+' onchange="estOpt2Toggle(\''+r.id+'\')"> <b>Two options</b> <span class="mut">(e.g. Básico = labor only / Completo = with materials — the customer picks on the estimate page)</span></label>'
@@ -2218,7 +2225,7 @@ function estimateBuilderHtml(r){
   + '<label style="display:block;margin:6px 0"><input type="checkbox" id="estPromo-'+r.id+'" '+(((e&&e.noMemberPromo)||(!e&&(r.teamCreated||r.commercial)))?'':'checked')+'> <b>HomeCare member promo</b> <span class="mut">(offer 20% off labor for joining on the estimate page — OFF for vendor/B2B estimates Gabriel orders made; they never carry the promo)</span></label>'
   + '<div class="est-grid" style="margin-top:10px"><label><input type="checkbox" id="estAsap-'+r.id+'" '+(e&&e.asap?'checked':'')+' onchange="updateEstimateSummary(\''+r.id+'\')"> ASAP / Emergency (+25% on labor)</label><label>Discount % <span class="mut">(on labor)</span><input type="number" min="0" max="90" step="0.5" id="estDiscount-'+r.id+'" value="'+(e?e.discountPct||0:0)+'" oninput="updateEstimateSummary(\''+r.id+'\')"></label><label>Appointment credit $<input type="number" min="0" step="0.01" id="estCredit-'+r.id+'" value="'+credit+'" oninput="updateEstimateSummary(\''+r.id+'\')"></label><label>Due to book $ <span class="mut">(editable)</span><input type="number" min="0" step="0.01" id="estBooking-'+r.id+'" value="'+booking+'" placeholder="Auto" oninput="updateEstimateSummary(\''+r.id+'\')"></label><label>Valid until<input type="date" id="estValid-'+r.id+'" value="'+escHtml((e&&e.validUntil)||validDefault)+'"></label></div>'
   + '<label style="margin-top:8px">Photos on the estimate <span class="mut">(the problem, or a similar finished job — the customer sees them on the page)</span></label><input type="file" id="estPhotoInput-'+r.id+'" accept="image/*" multiple onchange="estPhotosAdd(\''+r.id+'\',this)"><div id="estPhotoThumbs-'+r.id+'" style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0"></div>'
-  + '<label style="margin-top:8px">Note on estimate</label><input id="qn-'+r.id+'" placeholder="Scheduling, deposit, scope notes..." value="'+escHtml(r.quoteNote||'')+'"><div class="est-summary" id="estSummary-'+r.id+'">Add the lines to see the total.</div><div class="est-actions"><button type="button" onclick="sendEstimate(\''+r.id+'\',false)">Save estimate in app</button><button type="button" class="black" onclick="sendEstimate(\''+r.id+'\',true)">Send estimate by email</button><button type="button" class="ghost" onclick="previewEstimate(\''+r.id+'\')">Preview — as the customer sees it</button>'+(e?'<button type="button" class="ghost" onclick="duplicateEstimate(\''+r.id+'\')">Duplicate estimate</button>':'')+'</div><p class="mut">“Send estimate by email” saves it in the app and emails it from generalhandymans@gmail.com, with a copy to your normal Gmail. You confirm the total before anything is sent.</p></div>';
+  + '<label style="margin-top:8px">Note on estimate</label><input id="qn-'+r.id+'" placeholder="Scheduling, deposit, scope notes..." value="'+escHtml(r.quoteNote||'')+'"><div class="est-summary" id="estSummary-'+r.id+'">Add the lines to see the total.</div><div style="margin:10px 0;padding:10px;border:1px dashed var(--line);border-radius:10px"><b>Payment rail: <span id="estRailLabel-'+r.id+'">'+(rail135==='paypal'?'PayPal':'Stripe')+'</span></b> <span class="mut">— the customer sees ONLY this rail on the payment page. You pick it, not them.</span><input type="hidden" id="estRail-'+r.id+'" value="'+rail135+'"><br><button type="button" class="ghost" onclick="setEstimateRail(\''+r.id+'\',\'paypal\')">Enviar por PayPal</button> <button type="button" class="ghost" onclick="setEstimateRail(\''+r.id+'\',\'stripe\')">Enviar por Stripe</button> '+(railPaid135?'<span class="mut">Deposit already paid — the rail is locked.</span>':'<span class="mut">On a sent estimate this flips the LIVE link — nothing is resent.</span>')+'</div><div class="est-actions"><button type="button" onclick="sendEstimate(\''+r.id+'\',false)">Save estimate in app</button><button type="button" class="black" onclick="sendEstimate(\''+r.id+'\',true)">Send estimate by email</button><button type="button" class="ghost" onclick="previewEstimate(\''+r.id+'\')">Preview — as the customer sees it</button>'+(e?'<button type="button" class="ghost" onclick="duplicateEstimate(\''+r.id+'\')">Duplicate estimate</button>':'')+'</div><p class="mut">“Send estimate by email” saves it in the app and emails it from generalhandymans@gmail.com, with a copy to your normal Gmail. You confirm the total before anything is sent.</p></div>';
 }
 function estimateItemRowHtml(reqId,it){
   it=it||{description:'',qty:1,unitPrice:'',type:'labor'};
@@ -2280,7 +2287,7 @@ function readEstimate(idv){
   const memberDisc=((document.getElementById('estMemberDisc-'+idv)||{}).value==='1') && discountPct===20;
   const m=estBundleMath(items, asap, discountPct, credit, memberDisc);
   const bookingDue=bookingRaw===''? m.total : Math.min(Number(bookingRaw)||0, m.total); // v44: default = pay in full
-  const out={ items, asap, discountPct, credit, bookingDue, validUntil:(document.getElementById('estValid-'+idv)||{}).value||'', photos:estPhotosOf(idv).slice(0,6), subtotal:m.subtotal, laborSubtotal:m.labor, materialSubtotal:m.material, asapAmount:m.asapAmount, discountAmount:m.discountAmount, total:m.total, balanceDue:Math.round((m.total-bookingDue)*100)/100 };
+  const out={ items, asap, discountPct, credit, bookingDue, validUntil:(document.getElementById('estValid-'+idv)||{}).value||'', photos:estPhotosOf(idv).slice(0,6), subtotal:m.subtotal, laborSubtotal:m.labor, materialSubtotal:m.material, asapAmount:m.asapAmount, discountAmount:m.discountAmount, total:m.total, balanceDue:Math.round((m.total-bookingDue)*100)/100, payRail:(((document.getElementById('estRail-'+idv)||{}).value)==='paypal')?'paypal':'stripe' };
   if(memberDisc) out.memberDiscount=true;
   const promoEl=document.getElementById('estPromo-'+idv);
   out.noMemberPromo=!(promoEl && promoEl.checked); // v126: vendor/team-ordered estimates never show the join promo
@@ -2316,11 +2323,25 @@ async function duplicateEstimate(idv){
 // untouched.
 function seedEstimateBuilder(r){ updateEstimateSummary(r.id); if(r.estimate) estPhotosSeed(r.id, r.estimate.photos||[]); }
 
+// v135: the rail control in the builder. On an estimate that already
+// exists it calls the pay-rail endpoint immediately — the live link
+// flips, nothing is resent. On a not-yet-saved estimate it only sets
+// the hidden field, and the rail rides along with Save / Send.
+async function setEstimateRail(idv, rail){
+  var hid=document.getElementById('estRail-'+idv); if(hid) hid.value=rail;
+  var lab=document.getElementById('estRailLabel-'+idv); if(lab) lab.textContent=(rail==='paypal'?'PayPal':'Stripe');
+  var rc=(window._adminReqCache||{})[idv];
+  if(!rc || !rc.estimate) return;
+  try{ await api('/api/admin/requests/'+idv+'/estimate/pay-rail',{method:'POST', body:JSON.stringify({payRail:rail})});
+    alert('Rail set: '+(rail==='paypal'?'PayPal':'Stripe')+' — the live estimate link now collects '+(rail==='paypal'?'through PayPal':'by card')+'.');
+    loadAdminRequests();
+  }catch(e){ alert(e.message); loadAdminRequests(); }
+}
 async function sendEstimate(idv, sendEmail){
   const est=readEstimate(idv); const note=document.getElementById('qn-'+idv).value;
   if(!est.items.length || est.total<=0){ alert('Add at least one priced line first.'); return; }
   const action=sendEmail?'Save this estimate and email it from generalhandymans@gmail.com?':'Save this estimate in the app only?';
-  if(!await appConfirm(action+'\n\nCustomer total: '+moneyFmt(est.total)+'\nDue to book: '+moneyFmt(est.bookingDue)+'\nBalance: '+moneyFmt(est.balanceDue))) return;
+  if(!await appConfirm(action+'\n\nCustomer total: '+moneyFmt(est.total)+'\nDue to book: '+moneyFmt(est.bookingDue)+'\nBalance: '+moneyFmt(est.balanceDue)+'\nRail: '+(est.payRail==='paypal'?'PayPal — the deposit lands in your PayPal balance':'Stripe — the deposit is collected by card'))) return;
   try{ const d=await api('/api/requests/'+idv,{method:'PATCH', body:JSON.stringify({estimate:est, note, sendEmail:!!sendEmail})});
     if(sendEmail && d.automation && !d.automation.sent) alert('Estimate saved in the app. Email is not connected yet, so no email was sent. Reason: '+(d.automation.reason||'not configured'));
     loadAdminRequests();
@@ -5092,11 +5113,16 @@ async function cartDocAct(cartId, output){
   const labels={'view':'Solo view (document only — no payment, no approval)','estimate':'Estimate (the client approves it; approval goes straight to collecting the Due to book)','invoice-view':'Crear invoice — solo ver (Modo A: document only, no payment)','invoice-paypal':'Crear invoice PayPal (Modo B: only its PayPal link pays)','invoice-stripe':'Crear invoice Stripe (system checkout)'};
   let vendor=false;
   if(output==='estimate'||output.indexOf('invoice')===0){ vendor=await appConfirm('Is this a VENDOR / B2B document?\n\nOK = YES — vendor: NO member promo and NO member pricing, ever.\nCancel = NO — normal customer document.'); }
-  if(!await appConfirm('Create "'+(labels[output]||output)+'" from cart '+cartId+(vendor?' as a VENDOR document':'')+'?')) return;
+  // v135 (Gabriel): the rail is chosen HERE, at send time — the client
+  // never picks. OK = "Enviar estimado por PayPal", Cancel = "Enviar
+  // estimado por Stripe". The choice is recorded on the estimate.
+  let payRail='';
+  if(output==='estimate'){ payRail=await appConfirm('¿Por cuál riel sale este estimado?\n\nOK = Enviar estimado por PayPal — the customer pays the deposit with PayPal and the money lands in your PayPal balance.\n\nCancel = Enviar estimado por Stripe — the customer pays the deposit by card.\n\nThe customer only ever sees the rail YOU pick.')?'paypal':'stripe'; }
+  if(!await appConfirm('Create "'+(labels[output]||output)+'" from cart '+cartId+(vendor?' as a VENDOR document':'')+(payRail?' — rail: '+payRail.toUpperCase():'')+'?')) return;
   try{
-    const d=await api('/api/admin/carts/'+cartId+'/document',{method:'POST', body:JSON.stringify({output:output, vendor:vendor})});
+    const d=await api('/api/admin/carts/'+cartId+'/document',{method:'POST', body:JSON.stringify({output:output, vendor:vendor, payRail:payRail})});
     const doc=d.document||{};
-    alert('Created: '+(doc.kind||output)+' '+doc.id+'\n'+(doc.link||'')+'\n\nFind it in the '+(doc.kind==='estimate'?'Customer requests (estimates)':'Invoices')+' list — it is stamped on this cart too.');
+    alert('Created: '+(doc.kind||output)+' '+doc.id+'\n'+(doc.link||'')+(doc.payRail?'\nRail: '+doc.payRail.toUpperCase()+' — the payment page shows ONLY this rail.':'')+'\n\nFind it in the '+(doc.kind==='estimate'?'Customer requests (estimates)':'Invoices')+' list — it is stamped on this cart too.');
     loadAdminCarts(); if(doc.kind!=='estimate') loadInvoices();
   }catch(e){ alert(e.message); }
 }
