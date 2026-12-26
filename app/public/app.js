@@ -5804,6 +5804,10 @@ function woCardHtml125(wo, S, side) {
   // one-tap escalation lives on his side of the card only.
   x += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><span class="mut">' + S.payType + ':</span><select id="wopt-' + side + '-' + wo.id + '" onchange="setWoPayType125(\'' + side + '\',\'' + wo.id + '\')"><option value="app"' + (wo.paymentType !== 'cash' ? ' selected' : '') + '>' + S.payApp + '</option><option value="cash"' + (wo.paymentType === 'cash' ? ' selected' : '') + '>' + S.payCash + '</option></select></div>';
   x += '<div id="wooff-' + side + '-' + wo.id + '" style="margin-top:6px">' + woOffersHtml125(wo, S, side) + '</div>';
+  // v139: Gabriel's worker share link — one tap mints (or re-copies)
+  // the public /work/<token> brief link for this WO. Admin side only:
+  // the token rides the admin projection, never the dispatcher's.
+  if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="woShareLink125(\'' + wo.id + '\')">🔗 ' + (wo.workerLink ? 'Copy worker link' : 'Get worker link') + '</button>' + (wo.workerLink ? ' <span class="mut" style="word-break:break-all">' + escHtml(wo.workerLink) + '</span>' : '') + '</div>';
   if (side === 'dispatch') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="escalate125(\'wo\',\'' + wo.id + '\')">' + S.escBtn + '</button></div>';
   x += '<div id="womap-' + side + '-' + wo.id + '" style="display:none;margin-top:8px"></div>';
   return x + '</div>';
@@ -5880,6 +5884,15 @@ async function jobLink125(kind, jobId, side){
 async function revokeTrack125(jobId){
   if (!confirm('Revoke the customer tracking link for this job? The old link stops working.')) return;
   try { await api('/api/admin/jobs/' + jobId + '/revoke-track-link', { method: 'POST', body: '{}' }); alert('Revoked'); } catch (e) { alert(e.message || 'failed'); }
+}
+// v139: mint (lazily, server-side) + copy this WO's public worker link.
+async function woShareLink125(woId){
+  try {
+    const d = await api('/api/admin/work-orders/' + woId + '/share-link', { method: 'POST', body: '{}' });
+    const ok = await copyText125(d.url || '');
+    alert(ok ? 'Worker link copied:\n' + (d.url || '') : (d.url || ''));
+    loadAdminWorkOrders125();
+  } catch (e) { alert(e.message || 'failed'); }
 }
 // ---------- v125 Part 6 (client): "Send it to Gabriel" + the books ----------
 // One tap on any dispatcher surface escalates the case; the server

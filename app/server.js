@@ -323,6 +323,10 @@ function publicCredTarget(p) {
   if (m) return { kind: 'invite', id: m[1] };
   m = p.match(/^\/track\/([\w-]+)$/) || p.match(/^\/api\/track\/([\w-]+)$/);
   if (m) return { kind: 'track', id: m[1] };
+  // v139: the WORKER work-order share link is a public credential too —
+  // unresolved tokens count against the same miss budget.
+  m = p.match(/^\/work\/([\w-]+)$/);
+  if (m) return { kind: 'work', id: m[1] };
   return null;
 }
 function publicCredResolves(t) {
@@ -331,6 +335,7 @@ function publicCredResolves(t) {
   if (t.kind === 'request') return db.requests.some(x => x.id === t.id);
   if (t.kind === 'invite') return invitesOf().some(x => x.id === t.id);
   if (t.kind === 'track') return (db.jobs || []).some(x => x.trackToken && x.trackToken === t.id);
+  if (t.kind === 'work') return (db.workOrders || []).some(x => x.shareToken && x.shareToken === t.id);
   return true;
 }
 async function sendPasswordResetEmail(u, token) {
@@ -10334,6 +10339,10 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   function pubWorkOrder(wo, forDispatcher) {
     const out = { id: wo.id, title: wo.title, scope: wo.scope || '', name: wo.name || '', sourceKind: wo.sourceKind || 'manual', sourceLabel: wo.sourceLabel || '', city: wo.city || '', address: wo.address || '', onsiteContact: wo.onsiteContact || '', instructions: wo.instructions || '', dueDate: wo.dueDate || '', status: wo.status, dispatcherId: wo.dispatcherId || '', createdBy: wo.createdBy || '', createdByName: wo.createdByName || '', createdByRole: wo.createdByRole || '', attachment: wo.attachment ? { id: wo.attachment.id, name: wo.attachment.name, mime: wo.attachment.mime, url: '/api/dispatch/files/' + wo.attachment.id } : null, coords: (wo.lat != null && wo.lng != null && isFinite(Number(wo.lat)) && isFinite(Number(wo.lng))) ? { lat: Number(wo.lat), lng: Number(wo.lng) } : null, offerable: wo.lat != null && wo.lng != null, history: (wo.history || []).map(h => ({ status: h.status, by: h.by || '', byName: h.byName || '', at: h.at || '' })), createdAt: wo.createdAt, updatedAt: wo.updatedAt };
     if (!forDispatcher) out.linkedRequestId = wo.linkedRequestId || '';
+    // v139: the worker share link rides the ADMIN projection only —
+    // Gabriel is the one who hands it out. The dispatcher projection
+    // never carries the token.
+    if (!forDispatcher) { out.shareToken = wo.shareToken || ''; out.workerLink = wo.shareToken ? appBase() + '/work/' + wo.shareToken : ''; }
     // v125 Part 4: the payment marker (app/Stripe vs cash), the linked
     // job once a tech confirms, who offered it, and the offer book.
     // The dispatcher projection of an offer carries NO pay amount
@@ -10352,6 +10361,43 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     out.offeredBy = wo.offeredBy ? { kind: wo.offeredBy.kind, name: wo.offeredBy.name || '' } : null;
     out.offers = offersForWo(wo.id).map(o => pubOffer(o, forDispatcher ? 'dispatcher' : 'admin'));
     return out;
+  }
+  // ----- v139: the WORKER share link (Gabriel, 2026-12-25) -----
+  // The worker-side twin of the customer estimate/cart links: Gabriel
+  // hands a tech ONE link — /work/<token> — and the job's work order
+  // opens with NO login. The token is a 128-bit url-safe bearer
+  // credential minted lazily by Gabriel's share-link action and stable
+  // once minted (re-minting returns the same link). The page behind it
+  // renders ONLY the sub-brief field set — the WO record itself holds
+  // no client contact/billing fields, and the renderer additionally
+  // scrubs the two things an estimate-born scope can carry: the client
+  // NAME rides wo.name (never rendered) and the approved-estimate
+  // money lines baked into wo.scope by approvedEstimateScope (the
+  // header line is dropped whole; every remaining $ amount is stripped
+  // — a worker brief never needs a client price). The worker's OWN pay
+  // is not client money: it comes from the offer book / linked job,
+  // the same numbers the tech already sees in-app.
+  function ensureWoShareToken(wo) { if (!wo.shareToken) { wo.shareToken = 'WOT-' + crypto.randomBytes(16).toString('base64url'); wo.shareTokenAt = new Date().toISOString(); save(); } return wo.shareToken; }
+  function woByShareToken(token) { if (!token) return null; return workOrdersOf().find(x => x.shareToken && x.shareToken === token) || null; }
+  function woWorkerPay(wo) {
+    const offs = offersForWo(wo.id);
+    const conf = offs.find(o => o.status === 'confirmed');
+    if (conf && Number(conf.payOffer) > 0) return Number(conf.payOffer);
+    if (wo.linkedJobId) { const lj = (db.jobs || []).find(x => x.id === wo.linkedJobId); if (lj && Number(lj.payOffer) > 0) return Number(lj.payOffer); }
+    const live = offs.filter(o => o.status === 'offered' && Number(o.payOffer) > 0);
+    if (live.length) return Number(live[live.length - 1].payOffer);
+    return 0;
+  }
+  function woPublicScope(scope) {
+    let s = String(scope || '');
+    // Drop the approved-estimate header segment (it carries the total /
+    // due-to-book / balance). cleanText flattens newlines, so the
+    // header is matched as a run of text ending at the first item
+    // bullet (or at the end of the scope) — works in both shapes.
+    s = s.replace(/approved estimate[\s\S]*?(?=\s•|\s*$)/i, '');
+    s = s.replace(/\$[\d,]+(\.\d{1,2})?/g, '');
+    s = s.replace(/\s*[—–-]\s*(?=•)/g, ' ').replace(/[ \t]+[—–-][ \t]*$/gm, '').replace(/\s+([.,;:])/g, '$1').replace(/[ \t]{2,}/g, ' ').trim();
+    return s;
   }
   function woVisibleToDispatcher(wo, dispatcher) { return !wo.dispatcherId || wo.dispatcherId === dispatcher.id; }
   async function createWorkOrder(req, res, creator) {
@@ -10600,6 +10646,16 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     const wo = workOrdersOf().find(x => x.id === woAdminMapMatch[1]);
     if (!wo) return send(res, 404, { error: 'work order not found' });
     return send(res, 200, { ok: true, map: await workOrderMap(wo, false) });
+  }
+  const woAdminShareMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)\/share-link$/);
+  if (woAdminShareMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const wo = workOrdersOf().find(x => x.id === woAdminShareMatch[1]);
+    if (!wo) return send(res, 404, { error: 'work order not found' });
+    const fresh = !wo.shareToken;
+    const token = ensureWoShareToken(wo);
+    if (fresh) audit(user, 'workorder.share_link', wo.id, 'worker link minted — ' + wo.title);
+    return send(res, 200, { ok: true, url: appBase() + '/work/' + token, token, workOrder: pubWorkOrder(wo, false) });
   }
   const woAdminMatch = p.match(/^\/api\/admin\/work-orders\/([\w-]+)$/);
   if (woAdminMatch && req.method === 'PATCH') {
@@ -11417,6 +11473,56 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     const j = jobByTrackToken(trackPageMatch[1]);
     if (!j) return send(res, 404, trackGoneHtml());
     return send(res, 200, trackPageHtml(trackPageMatch[1]));
+  }
+  // ---------- v139: the public WORKER work-order page ----------
+  // GET /work/<token> — READ-ONLY, no login, no session of any kind
+  // required (and no tech-session guard: the worker IS the audience).
+  // Renders ONLY the sub-brief field set off the WO record: WO number,
+  // title, site address, scrubbed scope, scheduled date, on-site
+  // contact NAME, the worker's own pay, photo requirements and the
+  // report-back instruction. The client name (wo.name), the client
+  // price (wo.customerPrice) and every $ amount baked into an
+  // estimate-born scope are NEVER rendered (woPublicScope).
+  function workGoneHtml() {
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Work order — General Handyman Solutions</title></head>'
+      + '<body style="margin:0;font-family:system-ui;background:#0a0a0c;color:#e8e8ea;padding:32px 20px;text-align:center">'
+      + '<h2 style="color:#e42535">This work order link is not valid</h2>'
+      + '<p style="color:#9a9aa2">Check the link from the Team, or call/text (707) 862-3773.</p></body></html>';
+  }
+  function workOrderPageHtml(wo, view, langOverride) {
+    const es = langOverride === 'es';
+    const L = es
+      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Qué hay que hacer', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', teamNotes: 'Notas del Equipo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
+      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'What to do', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', teamNotes: 'Team notes', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
+    const scopeHtml = escMail(woPublicScope(wo.scope)).replace(/\n/g, '<br>');
+    const addrLine = [wo.address, wo.city].filter(Boolean).join(' · ');
+    const mapsUrl = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([wo.address, wo.city].filter(Boolean).join(', '));
+    const card = 'background:#17171b;border:1px solid #2a2a31;border-radius:14px;padding:14px 16px;margin-top:12px';
+    const lbl = 'font-size:11px;letter-spacing:.08em;color:#ff9aa2;font-weight:700;text-transform:uppercase';
+    let h = '<!doctype html><html lang="' + (es ? 'es' : 'en') + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>' + escMail(wo.id) + ' — General Handyman Solutions</title>'
+      + '<style>html,body{background:#0a0a0c}</style></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#e8e8ea;background:#0a0a0c">'
+      + '<div style="background:#0b0b0b;color:#fff;padding:16px 20px;border-radius:20px 20px 0 0"><div style="font-size:19px;font-weight:bold">General Handyman Solutions</div><div style="color:#e42535;font-size:13px">Fairfield • Vacaville • Vallejo • Solano County</div></div>'
+      + '<div style="background:#17171b;border:1px solid #2a2a31;border-top:0;border-radius:0 0 20px 20px;padding:18px 20px">'
+      + '<div style="' + lbl + '">' + L.wo + ' · ' + escMail(wo.id) + (wo.status && L.status[wo.status] ? ' · ' + L.status[wo.status] : '') + '</div>'
+      + '<div style="font-size:23px;font-weight:800;line-height:1.25;margin-top:4px">' + escMail(wo.title) + '</div>';
+    if (addrLine) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.site + '</div><div style="font-size:17px;font-weight:700;margin-top:3px">' + escMail(addrLine) + '</div><div style="margin-top:6px"><a href="' + mapsUrl + '" style="color:#ff9aa2;font-size:14px">' + L.maps + ' →</a></div></div>';
+    if (view.whenText) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.when + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(view.whenText) + '</div></div>';
+    if (scopeHtml) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.scope + '</div><div style="margin-top:5px;line-height:1.5">' + scopeHtml + '</div></div>';
+    if (wo.onsiteContact) h += '<div style="' + card + '"><div style="' + lbl + '">' + L.contact + '</div><div style="font-size:16px;font-weight:700;margin-top:3px">' + escMail(wo.onsiteContact) + '</div></div>';
+    if (view.pay > 0) h += '<div style="background:#101013;border:2px solid #e42535;border-radius:14px;padding:14px 16px;margin-top:12px"><div style="' + lbl + '">' + L.pay + '</div><div style="font-size:30px;font-weight:800;line-height:1.15">' + usd(view.pay) + '</div><div style="color:#a49d93;font-size:13px">' + (wo.paymentType === 'cash' ? L.payCash : L.payApp) + '</div></div>';
+    h += '<div style="' + card + '"><div style="' + lbl + '">📸 ' + L.photosH + '</div>'
+      + (wo.instructions ? '<div style="margin-top:5px;line-height:1.5">' + escMail(wo.instructions) + '</div>' : '')
+      + '<div style="margin-top:5px;line-height:1.5;color:#c9c4bc">' + L.photosBody + '</div></div>';
+    h += '<p style="color:#a49d93;font-size:13px;margin-top:16px">' + L.questions + '</p></div></body></html>';
+    return h;
+  }
+  const workPageMatch = p.match(/^\/work\/([\w-]+)$/);
+  if (workPageMatch && req.method === 'GET') {
+    const wo = woByShareToken(workPageMatch[1]);
+    if (!wo) return send(res, 404, workGoneHtml());
+    let whenText = wo.dueDate || '';
+    if (wo.linkedJobId) { const lj = (db.jobs || []).find(x => x.id === wo.linkedJobId); if (lj && lj.schedDate) whenText = lj.schedDate + (lj.schedTime ? ' · ' + lj.schedTime : ''); }
+    return send(res, 200, workOrderPageHtml(wo, { pay: woWorkerPay(wo), whenText }, url.searchParams.get('lang')));
   }
   function dispatcherMaySeeJob(user, jobId) {
     const wo = workOrdersOf().find(w => w.linkedJobId === jobId);
