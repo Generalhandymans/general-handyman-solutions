@@ -5308,6 +5308,41 @@ function propagateEstimateDepositPayment(inv) {
   if (changed) audit(null, 'invoice.deposit_propagated', inv.id, usd(paidC / 100) + ' → order ' + r.id + (c ? ' · cart ' + c.id : '') + ' · balance still out ' + usd(balC / 100));
   return changed;
 }
+// ---------- v137: hand-run of the propagator (deposit re-sync) ----------
+// The propagator above fires the moment a deposit invoice settles —
+// but deposits that landed BEFORE v136 (Steve's $160, Dec 25) never
+// got stamped, and the admin had NO way to heal them: the paid invoice
+// told the truth while the order record and the source cart kept
+// showing the deposit as DUE (Lista D, D-5). This is the same
+// propagator, run by Gabriel's hand from the admin (request Builder
+// or the paid invoice's card), behind clean refusals: the invoice
+// must BE the estimate's deposit invoice and must be PAID. Anything
+// else is refused with the reason — no money moves, nothing is sent,
+// and a second run stamps nothing (the propagator never overwrites
+// an existing stamp; re-sync fills MISSING stamps, it does not
+// rewrite recorded ones).
+function resyncEstimateDeposit(inv) {
+  if (!inv) return { ok: false, status: 404, error: 'invoice not found' };
+  if (!inv.requestId) return { ok: false, status: 400, error: 'invoice ' + inv.id + ' is not linked to an estimate order — re-sync only applies to an estimate deposit invoice' };
+  if (!estimateBornInvoice(inv)) return { ok: false, status: 400, error: 'invoice ' + inv.id + ' was not born from an estimate approval — it is not a deposit invoice' };
+  const r = (db.requests || []).find(x => x.id === inv.requestId);
+  if (!r) return { ok: false, status: 400, error: 'the order ' + inv.requestId + ' behind this invoice no longer exists' };
+  if (!r.estimate) return { ok: false, status: 400, error: 'order ' + r.id + ' has no estimate — invoice ' + inv.id + ' is not its deposit invoice' };
+  const depInv = estimateDepositInvoice(r);
+  if (!depInv) return { ok: false, status: 400, error: 'estimate ' + r.id + ' has no deposit invoice on record — nothing to re-sync' };
+  if (depInv !== inv) return { ok: false, status: 400, error: 'invoice ' + inv.id + ' is not the deposit invoice of estimate ' + r.id + ' (that is ' + depInv.id + ') — re-sync refused' };
+  if (inv.status !== 'paid') return { ok: false, status: 400, error: 'deposit invoice ' + inv.id + ' is not paid yet (status: ' + inv.status + ') — nothing to re-sync; the records stamp themselves the moment the deposit settles' };
+  const cart = r.fromCartId ? cartsOf().find(x => x.id === r.fromCartId) : null;
+  const reqBefore = !!r.payment;
+  const cartBefore = !!(cart && cart.payment && Number(cart.payment.depositCents) > 0);
+  const changed = propagateEstimateDepositPayment(inv);
+  const stamped = [];
+  if (changed) {
+    if (!reqBefore && r.payment) stamped.push('order ' + r.id + ' payment record (' + usd(r.payment.depositCents / 100) + ' deposit of ' + usd(r.payment.totalCents / 100) + (r.payment.balanceCents > 0 ? ', balance ' + usd(r.payment.balanceCents / 100) + ' still out' : ', paid in full') + ')');
+    if (cart && !cartBefore && cart.payment) stamped.push('source cart ' + cart.id + ' marked paid');
+  }
+  return { ok: true, changed: !!changed, stamped, invoiceId: inv.id, requestId: r.id, cartId: cart ? cart.id : '' };
+}
 // Settle an invoice as PAID from a completed PayPal Checkout capture.
 // Same side effects as every other rail (admin + customer notices,
 // captain accrual, job timeline, invoice_paid automation) plus the
@@ -9000,6 +9035,26 @@ async function handleRequest(req, res) {
     save();
     return send(res, 200, { ok: true, payRail: rail, request: r, invoiceId: inv ? inv.id : null });
   }
+  // ---------- v137: re-sync this estimate's deposit records ----------
+  // Gabriel's hand-heal for the D-5 gap: the deposit invoice is PAID
+  // but the order record / source cart still show the deposit as due
+  // (any deposit that settled before the v136 propagator existed).
+  // Runs resyncEstimateDeposit against the estimate's own deposit
+  // invoice — idempotent, audited, no money moved, nothing sent.
+  const estResyncMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate\/resync-deposit$/);
+  if (estResyncMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const r = db.requests.find(x => x.id === estResyncMatch[1]);
+    if (!r) return send(res, 404, { error: 'request not found' });
+    if (!r.estimate) return send(res, 400, { error: 'this request has no estimate — there is no deposit to re-sync' });
+    const depInv = estimateDepositInvoice(r);
+    if (!depInv) return send(res, 400, { error: 'this estimate has no deposit invoice yet — the deposit invoice is born when the customer approves' });
+    const out = resyncEstimateDeposit(depInv);
+    if (!out.ok) return send(res, out.status, { error: out.error });
+    audit(user, 'deposit.resync', depInv.id, out.changed ? ('re-stamped by Gabriel from the paid deposit invoice: ' + out.stamped.join(' · ')) : 'checked by Gabriel — order ' + r.id + ' already in sync, nothing stamped');
+    save();
+    return send(res, 200, { ok: true, changed: out.changed, stamped: out.stamped, invoiceId: out.invoiceId, requestId: out.requestId, cartId: out.cartId, request: r });
+  }
   const fuSentMatch = p.match(/^\/api\/admin\/requests\/([\w-]+)\/estimate\/followups\/(\d+)\/sent$/);
   if (fuSentMatch && req.method === 'POST') {
     if (!requireRole(user, ['admin'], res)) return;
@@ -9472,6 +9527,23 @@ async function handleRequest(req, res) {
       return send(res, 200, { invoice: publicInvoice(inv), automation });
     }
     return send(res, 400, { error: 'unknown action' });
+  }
+  // ---------- v137: re-sync deposit records FROM this invoice ----------
+  // The same hand-heal as the request-side action, entered from the
+  // paid deposit invoice's own card: if this invoice is an estimate's
+  // PAID deposit invoice, re-stamp the order record + source cart
+  // from it. Clean refusals live in resyncEstimateDeposit (not paid /
+  // not the deposit invoice / not estimate-born). Audited, idempotent.
+  const invResyncMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/resync-deposit$/);
+  if (invResyncMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const inv = (db.invoices || []).find(x => x.id === invResyncMatch[1]);
+    if (!inv) return send(res, 404, { error: 'invoice not found' });
+    const out = resyncEstimateDeposit(inv);
+    if (!out.ok) return send(res, out.status, { error: out.error });
+    audit(user, 'deposit.resync', inv.id, out.changed ? ('re-stamped by Gabriel from the paid deposit invoice: ' + out.stamped.join(' · ')) : 'checked by Gabriel — order ' + out.requestId + ' already in sync, nothing stamped');
+    save();
+    return send(res, 200, { ok: true, changed: out.changed, stamped: out.stamped, invoiceId: out.invoiceId, requestId: out.requestId, cartId: out.cartId, invoice: publicInvoice(inv) });
   }
   const invPutMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)$/);
   if (invPutMatch && req.method === 'PUT') {
@@ -12378,6 +12450,42 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     reviveArchivedCart(c, user, 'admin unarchive');
     save();
     return send(res, 200, { ok: true, cart: publicCart(c) });
+  }
+  // v137: manual archive — the symmetric hand action to unarchive
+  // (Lista D, D-3: the admin could unarchive an archived cart but had
+  // NO way to archive an open one — the only paths were waiting out
+  // the 14-day auto rule or deleting). Same bookkeeping as the auto
+  // rule: status 'archived' + archivedAt, the customer and the
+  // history stay in the CRM, the link still revives — but stamped as
+  // Gabriel's hand action, effective now. Paid carts stay live with
+  // their order (the same refusal as cancel/delete), and a cart with
+  // a deposit already in is not an archive candidate. A cart feeding
+  // a LIVE estimate is NOT blocked — archiving shelves the CART only:
+  // the estimate record and its payment page never read the cart,
+  // and a deposit landing stamps the cart paid straight out of the
+  // archive (the v136 propagator's doctrine). The response carries a
+  // warning in that case, so the tap is informed, never surprised.
+  const cartArchiveMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/archive$/);
+  if (cartArchiveMatch && req.method === 'POST') {
+    if (!requireRole(user, ['admin'], res)) return;
+    const c = cartsOf().find(x => x.id === cartArchiveMatch[1]);
+    if (!c) return send(res, 404, { error: 'cart not found' });
+    if (c.status === 'archived') return send(res, 400, { error: 'this cart is already archived' });
+    if (c.status === 'paid') return send(res, 400, { error: 'this cart is paid and linked to order ' + (c.requestId || '') + ' — its record stays live with the order' });
+    if (c.status !== 'open') return send(res, 400, { error: 'only open carts can be archived (status: ' + c.status + ')' });
+    if (c.payment && Number(c.payment.depositCents) > 0) return send(res, 400, { error: 'this cart already has its deposit — archiving is for unpaid proposals' });
+    const liveEst = (Array.isArray(c.documents) ? c.documents : []).filter(d => d && d.kind === 'estimate').map(d => {
+      const rr = (db.requests || []).find(x => x.id === d.id);
+      if (!rr || !rr.estimate || ['Declined', 'Closed', 'Cancelled'].includes(rr.status)) return '';
+      const di = estimateDepositInvoice(rr);
+      return (di && di.status === 'paid') ? '' : rr.id;
+    }).filter(Boolean);
+    const warning = liveEst.length ? ('Heads up: this cart feeds live estimate ' + liveEst.join(', ') + ' — archiving shelves the CART only. The estimate link and its payment page keep working, and if the deposit lands the cart comes back as paid.') : '';
+    c.status = 'archived';
+    c.archivedAt = new Date().toISOString();
+    audit(user, 'cart.archive', c.id, 'manually archived by Gabriel' + (liveEst.length ? ' — feeds live estimate ' + liveEst.join(', ') + ' (cart shelved only; the estimate is untouched)' : '') + ' — customer + history stay in the CRM, link still revives');
+    save();
+    return send(res, 200, { ok: true, cart: publicCart(c), warning });
   }
   const cartAdminMatch = p.match(/^\/api\/admin\/carts\/([\w-]+)\/cancel$/);
   if (cartAdminMatch && req.method === 'POST') {
