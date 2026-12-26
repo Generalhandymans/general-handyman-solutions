@@ -4896,6 +4896,23 @@ function cleanText(v, max) { return String(v == null ? '' : v).replace(/\s+/g, '
 function cleanLang(v) { return (v === 'es' || v === 'en') ? v : null; }
 function userLangOf(u) { return u ? cleanLang(u.lang) : null; }
 function cleanDate(v) { const s = String(v == null ? '' : v).trim(); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+// v139.4: multi-line free text — the WO step details and the materials
+// note keep the line breaks the worker page renders as sub-lines
+// (cleanText would flatten them away). Control characters are
+// stripped, runs of spaces collapse per line, 3+ blank lines collapse
+// to one blank line, generous cap.
+function cleanLines(v, max) {
+  const s = String(v == null ? '' : v).replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').split('\n').map(x => x.replace(/[ \t]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return s.slice(0, max || 1000);
+}
+// v139.4: the per-step TECHNICAL details of a work order — an array
+// parallel to the WO's public scope items (index i details step i+1).
+// Non-array input cleans to []; the array is capped so a runaway
+// payload cannot bloat the record.
+function cleanStepDetails(v) {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 40).map(x => cleanLines(x, 1000));
+}
 // Home details (added 2026-10-21): optional customer-supplied facts about the
 // home the Team will service. ZIP is NEVER required (Gabriel's call) — it
 // only helps the Team plan routes. Workers never receive any of this: job
@@ -5069,7 +5086,7 @@ function createWorkOrderFromOrder(r, opts) {
   const existing = db.workOrders.find(w => w.linkedRequestId === r.id);
   if (existing) { if (r.workOrderId !== existing.id) r.workOrderId = existing.id; return existing; }
   const now = new Date().toISOString();
-  const wo = { id: id('WO'), title: cleanText(opts.title || r.service || 'Work order', 160), scope: cleanText(opts.scope || r.description || '', 2000), name: r.customerName || '', sourceKind: 'manual', sourceLabel: cleanText(opts.sourceLabel || ('Auto \u2014 approved order ' + r.id), 80), city: r.city || '', address: r.address || '', onsiteContact: '', instructions: 'Take BEFORE and AFTER photos of the work and report back to Gabriel (the Team) when done.', photos: [...new Set([...(Array.isArray(r.photos) ? r.photos : []), ...((r.estimate && Array.isArray(r.estimate.photos)) ? r.estimate.photos : [])])].filter(isPhotoDataUrl).slice(0, 6), dueDate: '', status: 'nueva', dispatcherId: '', linkedRequestId: r.id, linkedJobId: '', paymentType: 'app', customerPrice: Number(opts.customerPrice) > 0 ? money(opts.customerPrice) : null, offeredBy: null, attachment: null, threadDispatcherId: '', createdBy: 'system', createdByName: 'System \u2014 approval', createdByRole: 'admin', lat: null, lng: null, autoFromApproval: true, history: [{ status: 'nueva', by: 'system', byName: 'System \u2014 approval', at: now }], createdAt: now, updatedAt: now };
+  const wo = { id: id('WO'), title: cleanText(opts.title || r.service || 'Work order', 160), scope: cleanText(opts.scope || r.description || '', 2000), name: r.customerName || '', sourceKind: 'manual', sourceLabel: cleanText(opts.sourceLabel || ('Auto \u2014 approved order ' + r.id), 80), city: r.city || '', address: r.address || '', onsiteContact: '', instructions: 'Take BEFORE and AFTER photos of the work and report back to Gabriel (the Team) when done.', photos: [...new Set([...(Array.isArray(r.photos) ? r.photos : []), ...((r.estimate && Array.isArray(r.estimate.photos)) ? r.estimate.photos : [])])].filter(isPhotoDataUrl).slice(0, 6), dueDate: '', dueTime: '', stepDetails: [], materialsNote: '', status: 'nueva', dispatcherId: '', linkedRequestId: r.id, linkedJobId: '', paymentType: 'app', customerPrice: Number(opts.customerPrice) > 0 ? money(opts.customerPrice) : null, offeredBy: null, attachment: null, threadDispatcherId: '', createdBy: 'system', createdByName: 'System \u2014 approval', createdByRole: 'admin', lat: null, lng: null, autoFromApproval: true, history: [{ status: 'nueva', by: 'system', byName: 'System \u2014 approval', at: now }], createdAt: now, updatedAt: now };
   db.workOrders.push(wo);
   r.workOrderId = wo.id;
   audit(null, 'workorder.auto_create', wo.id, 'auto-generated from ' + (opts.sourceLabel || ('order ' + r.id)) + ' \u2014 client, address, scope and amounts copied exactly, nothing re-typed');
@@ -10337,7 +10354,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     return out;
   }
   function pubWorkOrder(wo, forDispatcher) {
-    const out = { id: wo.id, title: wo.title, scope: wo.scope || '', name: wo.name || '', sourceKind: wo.sourceKind || 'manual', sourceLabel: wo.sourceLabel || '', city: wo.city || '', address: wo.address || '', onsiteContact: wo.onsiteContact || '', instructions: wo.instructions || '', dueDate: wo.dueDate || '', status: wo.status, dispatcherId: wo.dispatcherId || '', createdBy: wo.createdBy || '', createdByName: wo.createdByName || '', createdByRole: wo.createdByRole || '', attachment: wo.attachment ? { id: wo.attachment.id, name: wo.attachment.name, mime: wo.attachment.mime, url: '/api/dispatch/files/' + wo.attachment.id } : null, coords: (wo.lat != null && wo.lng != null && isFinite(Number(wo.lat)) && isFinite(Number(wo.lng))) ? { lat: Number(wo.lat), lng: Number(wo.lng) } : null, offerable: wo.lat != null && wo.lng != null, history: (wo.history || []).map(h => ({ status: h.status, by: h.by || '', byName: h.byName || '', at: h.at || '' })), createdAt: wo.createdAt, updatedAt: wo.updatedAt };
+    const out = { id: wo.id, title: wo.title, scope: wo.scope || '', name: wo.name || '', sourceKind: wo.sourceKind || 'manual', sourceLabel: wo.sourceLabel || '', city: wo.city || '', address: wo.address || '', onsiteContact: wo.onsiteContact || '', instructions: wo.instructions || '', dueDate: wo.dueDate || '', dueTime: wo.dueTime || '', status: wo.status, dispatcherId: wo.dispatcherId || '', createdBy: wo.createdBy || '', createdByName: wo.createdByName || '', createdByRole: wo.createdByRole || '', attachment: wo.attachment ? { id: wo.attachment.id, name: wo.attachment.name, mime: wo.attachment.mime, url: '/api/dispatch/files/' + wo.attachment.id } : null, coords: (wo.lat != null && wo.lng != null && isFinite(Number(wo.lat)) && isFinite(Number(wo.lng))) ? { lat: Number(wo.lat), lng: Number(wo.lng) } : null, offerable: wo.lat != null && wo.lng != null, history: (wo.history || []).map(h => ({ status: h.status, by: h.by || '', byName: h.byName || '', at: h.at || '' })), createdAt: wo.createdAt, updatedAt: wo.updatedAt };
     if (!forDispatcher) out.linkedRequestId = wo.linkedRequestId || '';
     // v139.1: the client's job reference photos ride the WO (data URLs,
     // validated on the way in) — the admin card shows them and the
@@ -10348,6 +10365,13 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     // Gabriel is the one who hands it out. The dispatcher projection
     // never carries the token.
     if (!forDispatcher) { out.shareToken = wo.shareToken || ''; out.workerLink = wo.shareToken ? appBase() + '/work/' + wo.shareToken : ''; }
+    // v139.4: Gabriel's per-step TECHNICAL details + the materials
+    // note ride the ADMIN projection only (his card editor fills
+    // them; the dispatcher never edits them, his side is untouched).
+    // scopeItems is the SAME parsed item list the worker page
+    // renders (woPublicScopeItems), so the editor's per-step
+    // textareas align 1:1 with the steps by index.
+    if (!forDispatcher) { out.stepDetails = cleanStepDetails(wo.stepDetails); out.materialsNote = wo.materialsNote || ''; out.scopeItems = woPublicScopeItems(wo.scope).items; }
     // v125 Part 4: the payment marker (app/Stripe vs cash), the linked
     // job once a tech confirms, who offered it, and the offer book.
     // The dispatcher projection of an offer carries NO pay amount
@@ -10459,7 +10483,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     let woPhotos = (Array.isArray(b.photos) ? b.photos : []).filter(isPhotoDataUrl).slice(0, 6);
     if (!woPhotos.length && creator.role === 'admin' && b.linkedRequestId) { const srcReq139 = (db.requests || []).find(x => x.id === String(b.linkedRequestId)); if (srcReq139) woPhotos = (Array.isArray(srcReq139.photos) ? srcReq139.photos : []).filter(isPhotoDataUrl).slice(0, 6); }
     const now = new Date().toISOString();
-    const wo = { id: id('WO'), title, scope: cleanText(b.scope, 2000), name: cleanText(b.name, 120), sourceKind: attachment ? 'file' : 'manual', sourceLabel: cleanText(b.sourceLabel, 80), city: cleanText(b.city, 80), address: cleanText(b.address, 300), onsiteContact: cleanText(b.onsiteContact, 120), instructions: cleanText(b.instructions, 2000), dueDate: cleanDate(b.dueDate), status: 'nueva', dispatcherId, linkedRequestId: creator.role === 'admin' ? cleanText(b.linkedRequestId, 60) : '', linkedJobId: '', paymentType: b.paymentType === 'cash' ? 'cash' : 'app', customerPrice: Number(b.customerPrice) > 0 ? money(b.customerPrice) : null, offeredBy: null, attachment, photos: woPhotos, threadDispatcherId, createdBy: creator.id, createdByName: creator.name || '', createdByRole: creator.role, lat: null, lng: null, history: [{ status: 'nueva', by: creator.id, byName: creator.name || '', at: now }], createdAt: now, updatedAt: now };
+    const wo = { id: id('WO'), title, scope: cleanText(b.scope, 2000), name: cleanText(b.name, 120), sourceKind: attachment ? 'file' : 'manual', sourceLabel: cleanText(b.sourceLabel, 80), city: cleanText(b.city, 80), address: cleanText(b.address, 300), onsiteContact: cleanText(b.onsiteContact, 120), instructions: cleanText(b.instructions, 2000), dueDate: cleanDate(b.dueDate), dueTime: cleanText(b.dueTime, 40), stepDetails: [], materialsNote: '', status: 'nueva', dispatcherId, linkedRequestId: creator.role === 'admin' ? cleanText(b.linkedRequestId, 60) : '', linkedJobId: '', paymentType: b.paymentType === 'cash' ? 'cash' : 'app', customerPrice: Number(b.customerPrice) > 0 ? money(b.customerPrice) : null, offeredBy: null, attachment, photos: woPhotos, threadDispatcherId, createdBy: creator.id, createdByName: creator.name || '', createdByRole: creator.role, lat: null, lng: null, history: [{ status: 'nueva', by: creator.id, byName: creator.name || '', at: now }], createdAt: now, updatedAt: now };
     workOrdersOf().push(wo);
     await workOrderCoords(wo); // stamp the site coordinates at birth when the address geocodes
     audit(creator, 'workorder.create', wo.id, title + (attachment ? ' — from channel file ' + attachment.id + ' (' + attachment.name + ')' : '') + (dispatcherId ? ' — plate: ' + dispatcherId : ' — unassigned') + (wo.lat != null ? ' — site geocoded' : ' — NO site coordinates: cannot be offered'));
@@ -10730,17 +10754,40 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     // create path uses; a failed geocode never blocks the edit —
     // the fields save and the WO honestly stays unmeasured
     // (offerable:false) until the address resolves.
-    if (b.address !== undefined || b.city !== undefined || b.dueDate !== undefined) {
+    // v139.3: the TIME rides along — Gabriel's WO standard is
+    // address + date AND time ("tienes que poner hora"). dueTime is
+    // free text cleaned like the codebase's other time fields
+    // (job schedTime cleanText 50, invoice confirmedTime cleanText
+    // 40): the business writes "1:00 PM", and the worker page joins
+    // it to the date. A time change is NOT a site move (no
+    // re-geocode).
+    if (b.address !== undefined || b.city !== undefined || b.dueDate !== undefined || b.dueTime !== undefined) {
       const changed1392 = [];
       let siteMoved1392 = false;
       if (b.address !== undefined) { const na = cleanText(b.address, 300); if (na !== (wo.address || '')) { wo.address = na; changed1392.push('address'); siteMoved1392 = true; } }
       if (b.city !== undefined) { const nc = cleanText(b.city, 80); if (nc !== (wo.city || '')) { wo.city = nc; changed1392.push('city'); siteMoved1392 = true; } }
       if (b.dueDate !== undefined) { const nd = cleanDate(b.dueDate); if (nd !== (wo.dueDate || '')) { wo.dueDate = nd; changed1392.push('dueDate'); } }
+      if (b.dueTime !== undefined) { const nt = cleanText(b.dueTime, 40); if (nt !== (wo.dueTime || '')) { wo.dueTime = nt; changed1392.push('dueTime'); } }
       if (changed1392.length) {
         if (siteMoved1392) { wo.lat = null; wo.lng = null; await workOrderCoords(wo); }
         wo.updatedAt = new Date().toISOString();
         audit(user, 'workorder.update', wo.id, changed1392.join(' + ') + ' — ' + wo.title + (siteMoved1392 ? (wo.lat != null ? ' — site geocoded' : ' — NO site coordinates: cannot be offered') : ''));
       }
+    }
+    // v139.4: Gabriel's two standing WO rules ride this same PATCH —
+    // (1) PASOS TÉCNICOS: every step carries the technical HOW
+    // (per-step detail text, index-parallel to the public scope
+    // items); (2) MATERIALES: the WO declares what is on site, what
+    // GHS brings and what the tech brings (one free-text note). The
+    // worker page renders the details under their step and the note
+    // as its own card before the steps. Both fields are worker-
+    // facing text Gabriel writes in the editor — nothing is copied
+    // in from the estimate, the cart or any client field, ever.
+    if (b.stepDetails !== undefined || b.materialsNote !== undefined) {
+      const changed1394 = [];
+      if (b.stepDetails !== undefined) { const nd = cleanStepDetails(b.stepDetails); if (JSON.stringify(nd) !== JSON.stringify(cleanStepDetails(wo.stepDetails))) { wo.stepDetails = nd; changed1394.push('stepDetails'); } }
+      if (b.materialsNote !== undefined) { const nm = cleanLines(b.materialsNote, 1000); if (nm !== (wo.materialsNote || '')) { wo.materialsNote = nm; changed1394.push('materialsNote'); } }
+      if (changed1394.length) { wo.updatedAt = new Date().toISOString(); audit(user, 'workorder.update', wo.id, changed1394.join(' + ') + ' — ' + wo.title); }
     }
     if (b.dispatcherId !== undefined) {
       const nd = String(b.dispatcherId || '');
@@ -11579,8 +11626,8 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   function workOrderPageHtml(wo, view, langOverride) {
     const es = langOverride === 'es';
     const L = es
-      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Pasos para completar', reqNote: 'Todos los ítems son requeridos', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', teamNotes: 'Notas del Equipo', photosJobH: 'Fotos del trabajo', photosJobAlt: 'Foto del trabajo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
-      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'Steps to complete', reqNote: 'All items are required', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', teamNotes: 'Team notes', photosJobH: 'Photos of the job', photosJobAlt: 'Job photo', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
+      ? { wo: 'ORDEN DE TRABAJO', site: 'Lugar del trabajo', maps: 'Abrir en Maps', when: 'Fecha programada', scope: 'Pasos para completar', reqNote: 'Todos los ítems son requeridos', contact: 'Contacto en el sitio', pay: 'Tu pago por este trabajo', payCash: 'Pago: efectivo', payApp: 'Pago: por la app', materials: 'Materiales', teamNotes: 'Notas del Equipo', photosJobH: 'Fotos del trabajo', photosJobAlt: 'Foto del trabajo', photosH: 'Fotos y reporte', photosBody: 'Toma fotos de ANTES, DURANTE y DESPUÉS del trabajo. Al terminar, repórtate con Gabriel (el Equipo) de inmediato.', questions: '¿Preguntas? Llama o manda un texto al Equipo al (707) 862-3773.', status: { nueva: 'Nueva', asignada: 'Asignada', en_curso: 'En curso', hecha: 'Hecha', cerrada: 'Cerrada' } }
+      : { wo: 'WORK ORDER', site: 'Job site', maps: 'Open in Maps', when: 'Scheduled', scope: 'Steps to complete', reqNote: 'All items are required', contact: 'On-site contact', pay: 'Your pay for this job', payCash: 'Payment: cash', payApp: 'Payment: through the app', materials: 'Materials', teamNotes: 'Team notes', photosJobH: 'Photos of the job', photosJobAlt: 'Job photo', photosH: 'Photos & report-back', photosBody: 'Take BEFORE, DURING and AFTER photos of the work. When you finish, report back to Gabriel (the Team) right away.', questions: 'Questions? Call or text the Team at (707) 862-3773.', status: { nueva: 'New', asignada: 'Assigned', en_curso: 'In progress', hecha: 'Done', cerrada: 'Closed' } };
     const sc = woPublicScopeItems(wo.scope);
     const photos = (Array.isArray(wo.photos) ? wo.photos : []).filter(isPhotoDataUrl).slice(0, 6);
     const addrLine = [wo.address, wo.city].filter(Boolean).join(' · ');
@@ -11599,7 +11646,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
       ? '<div style="margin-top:6px">' + sc.items.map(it => '<div style="font-size:22px;font-weight:800;line-height:1.3">' + escMail(it) + '</div>').join('') + '</div>'
       : '<div style="font-size:24px;font-weight:800;line-height:1.25;margin-top:4px">' + escMail(wo.title) + '</div>';
     let h = '<!doctype html><html lang="' + (es ? 'es' : 'en') + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>' + escMail(wo.id) + ' — General Handyman Solutions</title>'
-      + '<style>html,body{background:#0a0a0c}.woitems{list-style:none;margin:8px 0 2px;padding:0}.woitems li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #232329}.woitems li:last-child{border-bottom:0;padding-bottom:2px}.woitems .ck{flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:#e42535;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;margin-top:1px}.woitems .tx{line-height:1.45}</style></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#e8e8ea;background:#0a0a0c">'
+      + '<style>html,body{background:#0a0a0c}.woitems{list-style:none;margin:8px 0 2px;padding:0}.woitems li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #232329}.woitems li:last-child{border-bottom:0;padding-bottom:2px}.woitems .ck{flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:#e42535;color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;margin-top:1px}.woitems .tx{line-height:1.45}.woitems .dt{display:block;font-size:13px;color:#a49d93;line-height:1.45;margin-top:2px}</style></head><body style="font-family:system-ui,sans-serif;max-width:640px;margin:0 auto;padding:20px;color:#e8e8ea;background:#0a0a0c">'
       + '<div style="background:#0b0b0b;color:#fff;padding:16px 20px;border-radius:20px 20px 0 0"><img src="/logo-header.png" alt="General Handyman Solutions" style="width:min(320px,82vw);height:auto;display:block"><div style="color:#e42535;font-size:13px;margin-top:8px">Fairfield • Vacaville • Vallejo • Solano County</div></div>'
       + '<div style="background:#17171b;border:1px solid #2a2a31;border-top:0;border-radius:0 0 20px 20px;padding:18px 20px">'
       + '<div style="' + lbl + '">' + L.wo + '</div>'
@@ -11618,10 +11665,24 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     // the steps.
     const instr139 = String(wo.instructions || '');
     const instrPhoto139 = /photo|foto/i.test(instr139);
+    // v139.4: the MATERIALS card (Gabriel's rule) — the WO declares
+    // what is ON SITE (the customer's), what GHS brings and what the
+    // tech brings, so the worker never guesses or buys on his own.
+    // Admin-written worker-facing text; the card exists only when
+    // Gabriel wrote a note, and it stands BEFORE the steps.
+    const matNote1394 = String(wo.materialsNote || '').trim();
+    if (matNote1394) h += '<div style="' + card + '"><div style="' + lbl + '">🧰 ' + L.materials + '</div>' + matNote1394.split('\n').map(x => x.trim()).filter(Boolean).map(ln => '<div style="margin-top:4px;line-height:1.5">' + escMail(ln) + '</div>').join('') + '</div>';
     h += '<div style="' + card + '"><div style="' + lbl + '">🔧 ' + L.scope + '</div>';
     h += '<div style="margin-top:4px;font-size:13px;font-weight:600;color:#c9c4bc">' + L.reqNote + '</div>';
     if (sc.lead) h += '<div style="margin-top:6px;line-height:1.5">' + escMail(sc.lead) + '</div>';
-    if (sc.items.length) h += '<ol class="woitems">' + sc.items.map((it, i) => '<li><span class="ck">' + (i + 1) + '</span><span class="tx">' + escMail(it) + '</span></li>').join('') + '</ol>';
+    // v139.4: PASOS TÉCNICOS — each step's technical detail (method,
+    // fasteners/specs, tolerances, what NOT to do) renders UNDER its
+    // item as smaller sub-lines, index-parallel to the items. Drift
+    // is safe by construction: the map runs over the ITEMS, so a
+    // detail beyond the item count never renders and a missing one
+    // is simply empty. Steps without detail render exactly as before.
+    const details1394 = Array.isArray(wo.stepDetails) ? wo.stepDetails : [];
+    if (sc.items.length) h += '<ol class="woitems">' + sc.items.map((it, i) => { const dl = String(details1394[i] || '').split('\n').map(x => x.trim()).filter(Boolean); return '<li><span class="ck">' + (i + 1) + '</span><span class="tx">' + escMail(it) + (dl.length ? dl.map(x => '<span class="dt">• ' + escMail(x) + '</span>').join('') : '') + '</span></li>'; }).join('') + '</ol>';
     if (instr139 && !instrPhoto139) h += '<div style="margin-top:8px;line-height:1.5"><span style="' + lbl + '">' + L.teamNotes + '</span><br>' + escMail(instr139) + '</div>';
     h += '</div>';
     h += '<div style="' + card + '"><div style="' + lbl + '">📸 ' + L.photosH + '</div>'
@@ -11637,7 +11698,7 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
   if (workPageMatch && req.method === 'GET') {
     const wo = woByShareToken(workPageMatch[1]);
     if (!wo) return send(res, 404, workGoneHtml());
-    let whenText = wo.dueDate || '';
+    let whenText = wo.dueDate ? wo.dueDate + (wo.dueTime ? ' · ' + wo.dueTime : '') : '';
     if (wo.linkedJobId) { const lj = (db.jobs || []).find(x => x.id === wo.linkedJobId); if (lj && lj.schedDate) whenText = lj.schedDate + (lj.schedTime ? ' · ' + lj.schedTime : ''); }
     return send(res, 200, workOrderPageHtml(wo, { pay: woWorkerPay(wo), whenText }, url.searchParams.get('lang')));
   }

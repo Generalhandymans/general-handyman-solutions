@@ -5817,10 +5817,23 @@ function woCardHtml125(wo, S, side) {
   // its card (address / city / date) — the create form was the only
   // place they could be set, so an estimate-born WO with no address
   // was stuck unmeasurable and its worker page showed no site.
-  if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="toggleWoEdit125(\'' + wo.id + '\')">✏️ Edit site & date</button>'
+  // v139.3: the TIME field rides the same editor — the WO standard
+  // is address + date + time, and the worker page joins them.
+  if (side === 'admin') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="toggleWoEdit125(\'' + wo.id + '\')">✏️ Edit site, date & time</button>'
     + '<div id="woedit-' + wo.id + '" style="display:none;margin-top:6px">'
-    + '<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="woea-' + wo.id + '" placeholder="Site address" value="' + escHtml(wo.address || '') + '" style="flex:2;min-width:180px"><input id="woec-' + wo.id + '" placeholder="City" value="' + escHtml(wo.city || '') + '" style="flex:1;min-width:110px"><input id="woed-' + wo.id + '" type="date" value="' + escHtml(wo.dueDate || '') + '" style="flex:1;min-width:140px"></div>'
-    + '<div style="margin-top:6px"><button type="button" class="black" onclick="saveWoEdit125(\'' + wo.id + '\')">Save site & date</button> <span class="mut" id="woemsg-' + wo.id + '"></span></div>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="woea-' + wo.id + '" placeholder="Site address" value="' + escHtml(wo.address || '') + '" style="flex:2;min-width:180px"><input id="woec-' + wo.id + '" placeholder="City" value="' + escHtml(wo.city || '') + '" style="flex:1;min-width:110px"><input id="woed-' + wo.id + '" type="date" value="' + escHtml(wo.dueDate || '') + '" style="flex:1;min-width:140px"><input id="woet-' + wo.id + '" placeholder="Time — e.g. 1:00 PM" value="' + escHtml(wo.dueTime || '') + '" style="flex:1;min-width:130px"></div>'
+    + '<div style="margin-top:6px"><button type="button" class="black" onclick="saveWoEdit125(\'' + wo.id + '\')">Save site, date & time</button> <span class="mut" id="woemsg-' + wo.id + '"></span></div>'
+    // v139.4: Gabriel's two standing WO rules get their editor in the
+    // SAME panel — the materials note (on site / GHS brings / tech
+    // brings) and one technical-detail textarea per scope item,
+    // index-aligned with the steps the worker page renders
+    // (wo.scopeItems is the server's own parsed item list).
+    + '<div style="margin-top:8px;border-top:1px dashed #333;padding-top:8px">'
+    + '<div class="mut">🧰 Materials — on site / GHS brings / tech brings</div>'
+    + '<textarea id="woemat-' + wo.id + '" rows="2" placeholder="e.g. Panels and screws on site (customer). GHS brings ladder + drill. Tech brings hand tools only." style="width:100%;margin-top:4px">' + escHtml(wo.materialsNote || '') + '</textarea>'
+    + ((wo.scopeItems || []).length ? '<div class="mut" style="margin-top:6px">🔧 Technical detail per step — the HOW: method, fasteners/specs, tolerances, what NOT to do</div>' + (wo.scopeItems || []).map(function(it, i){ return '<div style="margin-top:5px"><span class="mut">' + (i + 1) + '. ' + escHtml(it) + '</span><textarea id="woedt-' + wo.id + '-' + i + '" rows="2" style="width:100%;margin-top:2px">' + escHtml(((wo.stepDetails || [])[i]) || '') + '</textarea></div>'; }).join('') : '')
+    + '<div style="margin-top:6px"><button type="button" class="black" onclick="saveWoSteps125(\'' + wo.id + '\')">Save steps & materials</button> <span class="mut" id="woemsg2-' + wo.id + '"></span></div>'
+    + '</div>'
     + '</div></div>';
   if (side === 'dispatch') x += '<div style="margin-top:6px"><button type="button" class="ghost" onclick="escalate125(\'wo\',\'' + wo.id + '\')">' + S.escBtn + '</button></div>';
   x += '<div id="womap-' + side + '-' + wo.id + '" style="display:none;margin-top:8px"></div>';
@@ -5924,6 +5937,7 @@ async function woPhotosAdd125(woId, input){
 // v139.2: the WO site editor (admin cards) — prefilled with the WO's
 // current address / city / date; saves through the admin PATCH (the
 // server cleans + re-geocodes) and the card re-renders fresh.
+// v139.3: the time field rides along (woet-) through the same PATCH.
 function toggleWoEdit125(woId){
   const box = document.getElementById('woedit-' + woId); if (!box) return;
   box.style.display = box.style.display === 'none' ? 'block' : 'none';
@@ -5932,7 +5946,25 @@ async function saveWoEdit125(woId){
   const g = function(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
   const msg = document.getElementById('woemsg-' + woId);
   try {
-    await api('/api/admin/work-orders/' + woId, { method: 'PATCH', body: JSON.stringify({ address: g('woea-' + woId), city: g('woec-' + woId), dueDate: g('woed-' + woId) }) });
+    await api('/api/admin/work-orders/' + woId, { method: 'PATCH', body: JSON.stringify({ address: g('woea-' + woId), city: g('woec-' + woId), dueDate: g('woed-' + woId), dueTime: g('woet-' + woId) }) });
+    loadAdminWorkOrders125();
+  } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
+}
+// v139.4: the steps & materials save — the materials note plus one
+// detail entry per scope-item textarea (woedt-<id>-<i>, gathered in
+// index order so the array stays parallel to the steps), through the
+// same admin PATCH (the server cleans + audits). The textareas keep
+// their line breaks: the worker page renders each line as a sub-line
+// under its step.
+async function saveWoSteps125(woId){
+  const msg = document.getElementById('woemsg2-' + woId);
+  const mat = document.getElementById('woemat-' + woId);
+  const details = [];
+  for (let i = 0; ; i++) { const ta = document.getElementById('woedt-' + woId + '-' + i); if (!ta) break; details.push(ta.value); }
+  const body = { stepDetails: details };
+  if (mat) body.materialsNote = mat.value;
+  try {
+    await api('/api/admin/work-orders/' + woId, { method: 'PATCH', body: JSON.stringify(body) });
     loadAdminWorkOrders125();
   } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
 }
@@ -6059,14 +6091,14 @@ function woUseAttachment125(side, attId, attName, dispatcherId) {
 }
 function woFormValues125(pfx) {
   const g = function(id) { const el = document.getElementById(pfx + id); return el ? el.value.trim() : ''; };
-  return { title: g('Title'), name: g('Name'), sourceLabel: g('Source'), scope: g('Scope'), city: g('City'), address: g('Address'), onsiteContact: g('Onsite'), instructions: g('Instr'), dueDate: g('Due'), paymentType: g('PayType') || 'app', attachmentId: g('AttId') || undefined };
+  return { title: g('Title'), name: g('Name'), sourceLabel: g('Source'), scope: g('Scope'), city: g('City'), address: g('Address'), onsiteContact: g('Onsite'), instructions: g('Instr'), dueDate: g('Due'), dueTime: g('Time'), paymentType: g('PayType') || 'app', attachmentId: g('AttId') || undefined };
 }
 async function createDispatchWo125(){
   const msg = document.getElementById('woCreateMsg');
   try {
     await api('/api/dispatch/work-orders', { method: 'POST', body: JSON.stringify(woFormValues125('wo')) });
     if (msg) msg.textContent = '✅';
-    ['woTitle', 'woName', 'woSource', 'woScope', 'woCity', 'woAddress', 'woOnsite', 'woInstr', 'woDue', 'woAttId'].forEach(function(i) { const el = document.getElementById(i); if (el) el.value = ''; });
+    ['woTitle', 'woName', 'woSource', 'woScope', 'woCity', 'woAddress', 'woOnsite', 'woInstr', 'woDue', 'woTime', 'woAttId'].forEach(function(i) { const el = document.getElementById(i); if (el) el.value = ''; });
     const line = document.getElementById('woAttLine'); if (line) line.style.display = 'none';
     loadDispatchWorkOrders125();
   } catch (e) { if (msg) msg.textContent = '⚠️ ' + (e.message || 'failed'); }
@@ -6210,7 +6242,7 @@ async function loadAdminWorkOrders125(){
     let x = '<div class="card"><b>🗂 Active work orders</b><br><span class="mut">Living work orders — posted by you or by a dispatcher, worked through nueva → asignada → en_curso → hecha → cerrada. A work order is offered ONLY to techs within ' + d.radiusMiles + ' miles of the site (Part 4 sends the offers). Work orders never carry client contact channels or billing identifiers.</span>';
     x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><input id="awoTitle" placeholder="Title" style="flex:2;min-width:180px"><input id="awoName" placeholder="Customer or vendor" style="flex:1;min-width:150px"><input id="awoSource" placeholder="Source / vendor (NFD, Spartan…)" style="flex:1;min-width:150px"></div>';
     x += '<textarea id="awoScope" rows="2" style="width:100%;margin-top:6px" placeholder="Scope / what needs doing"></textarea>';
-    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input id="awoCity" placeholder="City" style="flex:1;min-width:110px"><input id="awoAddress" placeholder="Site address" style="flex:2;min-width:180px"><input id="awoOnsite" placeholder="On-site contact" style="flex:1;min-width:140px"><input id="awoDue" type="date" style="flex:1;min-width:140px"></div>';
+    x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input id="awoCity" placeholder="City" style="flex:1;min-width:110px"><input id="awoAddress" placeholder="Site address" style="flex:2;min-width:180px"><input id="awoOnsite" placeholder="On-site contact" style="flex:1;min-width:140px"><input id="awoDue" type="date" style="flex:1;min-width:140px"><input id="awoTime" placeholder="Time — e.g. 1:00 PM" style="flex:1;min-width:130px"></div>';
     x += '<textarea id="awoInstr" rows="2" style="width:100%;margin-top:6px" placeholder="Photo / report-back instructions"></textarea>';
     x += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center"><select id="awoDispatcher" style="flex:1;min-width:170px">' + opts + '</select><input id="awoReq" placeholder="Linked order id (optional)" style="flex:1;min-width:150px"><select id="awoPayType" style="flex:1;min-width:140px"><option value="app">Paid in app / Stripe</option><option value="cash">Cash job</option></select></div>';
     x += '<p class="mut" id="awoAttLine" style="display:none"></p><input type="hidden" id="awoAttId">';
