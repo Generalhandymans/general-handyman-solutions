@@ -4387,6 +4387,15 @@ async function startBalanceAuthorization(r, lang) {
 // whichever lands first wins and the second is a no-op.
 function settleInvoiceFromSession(inv, sess) {
   if (!inv || inv.status === 'paid') return false;
+  // v136 (rail integrity): the Stripe settle is the END of every
+  // Stripe invoice path (webhook + page return), so the rail is
+  // enforced HERE, at the one choke point — a session can never
+  // settle an invoice that is not on the Stripe rail: not a
+  // document/view record, not a Modo B PayPal invoice (e.g. one
+  // flipped to PayPal after its session was issued), and never an
+  // estimate Gabriel sent by PayPal.
+  if (inv.docKind === 'view' || invoicePayMode(inv) !== 'stripe') return false;
+  if (estimateBornInvoice(inv) && invoicePayRail(inv) === 'paypal') return false;
   // v101 (M2/M4): settle ONLY on proof — the session must be the very
   // one stamped on the invoice when its pay link was created, Stripe
   // must report it PAID, and the amount collected must equal the
@@ -4409,6 +4418,7 @@ function settleInvoiceFromSession(inv, sess) {
   const cust = inv.customerId && db.users.find(x => x.id === inv.customerId);
   if (cust) notify(cust.id, 'payment', 'Your invoice ' + inv.id + ' ($' + amount.toFixed(2) + ') was paid. Thank you!', '/invoice/' + inv.id);
   fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
+  propagateEstimateDepositPayment(inv); // v136: the order + source cart learn the deposit landed
   return true;
 }
 function settleEstimateFromSession(r, sess, u) {
@@ -5187,6 +5197,7 @@ function settleInvoicePaidFromPayPal(inv, source) {
   const paidJob = (inv.jobId && db.jobs.find(x => x.id === inv.jobId)) || (inv.requestId && db.jobs.find(x => x.requestId === inv.requestId));
   if (paidJob) { accrueCaptainOverride(paidJob); jobTimelineMarkPaid(paidJob); }
   fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
+  propagateEstimateDepositPayment(inv); // v136: the order + source cart learn the deposit landed
   return true;
 }
 // ---------- v134: PayPal Checkout on the estimate payment step ----------
@@ -5245,6 +5256,58 @@ function syncEstimateRailToInvoice(r) {
   }
   return inv;
 }
+// ---------- v136: ONE money truth for estimate deposits ----------
+// ROOT CAUSE (audit, 2026-12-25 — Steve's $160): an approved estimate
+// collects its deposit on a standalone INVOICE, and every invoice
+// settle path (Stripe session, PayPal invoicing, PayPal checkout,
+// manual mark-paid) updated ONLY the invoice. The order's own money
+// record (r.payment — the record Money's deposits-waiting box, the
+// receivables and CRM's stage/follow-ups read) and the SOURCE CART's
+// payment stamp (the record the cart card, the rescue list and CRM's
+// deposit-due read) were never written, so those views kept showing
+// the deposit as DUE forever while invoice-based views (Sprint,
+// collected revenue) told the truth. The paid invoice is the source
+// of truth; this propagator is called by EVERY settle path the
+// moment a deposit invoice flips to paid, and writes that one fact
+// onto the two records every other view reads — in the exact shapes
+// the cart door would have stamped (recordRequestDeposit /
+// convertCartToRequest), so no view can disagree again. Silent by
+// design: the invoice settle already sent the customer + admin
+// notices and fired invoice_paid; this only fixes the books (plus
+// an audit line). Idempotent: a record already stamped is never
+// overwritten, and only the request's deposit invoice propagates —
+// any later invoice keeps riding the invoice rail alone.
+function propagateEstimateDepositPayment(inv) {
+  if (!inv || inv.status !== 'paid' || !inv.requestId || !estimateBornInvoice(inv)) return false;
+  const r = (db.requests || []).find(x => x.id === inv.requestId);
+  if (!r || !r.estimate) return false;
+  if (estimateDepositInvoice(r) !== inv) return false;
+  const e = r.estimate;
+  const totInvC = Math.round(Number(inv.total) * 100);
+  // The deposit that landed toward the job is the invoice total —
+  // never more (a Stripe tip rides paidAmount but is not deposit).
+  const paidC = Math.max(0, Math.min(Math.round((Number(inv.paidAmount) || Number(inv.total) || 0) * 100), totInvC));
+  if (!(paidC > 0)) return false;
+  const balC = Math.round((Number(e.balanceDue) || 0) * 100);
+  const totC = balC > 0 ? paidC + balC : totInvC;
+  const at = inv.paidAt || new Date().toISOString();
+  let changed = false;
+  if (!r.payment) {
+    r.payment = { status: balC > 0 ? 'deposit' : 'paid', kind: 'estimate-invoice', pi: inv.stripePi || '', invoiceId: inv.id, method: inv.paidMethod || '', amountCents: balC > 0 ? paidC : totC, totalCents: totC, depositCents: paidC, balanceCents: balC, at };
+    if (balC <= 0) r.payment.balanceAt = at;
+    changed = true;
+  }
+  const c = r.fromCartId ? cartsOf().find(x => x.id === r.fromCartId) : null;
+  if (c && !(c.payment && Number(c.payment.depositCents) > 0)) {
+    if (c.status === 'archived') { c.archivedAt = null; c.revivedAt = at; } // money truth revives, same doctrine as reviveArchivedCart
+    c.payment = { pi: '', invoiceId: inv.id, amountCents: totC, depositCents: paidC, balanceCents: balC, depositPi: inv.stripePi || '', depositAt: at, balancePi: '', balanceAt: balC > 0 ? null : at, via: 'estimate-invoice' };
+    c.status = 'paid'; c.paidAt = at;
+    if (!c.requestId) c.requestId = r.id;
+    changed = true;
+  }
+  if (changed) audit(null, 'invoice.deposit_propagated', inv.id, usd(paidC / 100) + ' → order ' + r.id + (c ? ' · cart ' + c.id : '') + ' · balance still out ' + usd(balC / 100));
+  return changed;
+}
 // Settle an invoice as PAID from a completed PayPal Checkout capture.
 // Same side effects as every other rail (admin + customer notices,
 // captain accrual, job timeline, invoice_paid automation) plus the
@@ -5263,6 +5326,7 @@ function settleInvoicePaidFromPayPalCheckout(inv, cap) {
   const paidJob = (inv.jobId && db.jobs.find(x => x.id === inv.jobId)) || (inv.requestId && db.jobs.find(x => x.requestId === inv.requestId));
   if (paidJob) { accrueCaptainOverride(paidJob); jobTimelineMarkPaid(paidJob); }
   fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
+  propagateEstimateDepositPayment(inv); // v136: the order + source cart learn the deposit landed
   return true;
 }
 // Verify + settle an invoice from its stamped PayPal order — the ONLY
@@ -7367,6 +7431,11 @@ async function buildMoneyReport() {
   }
   for (const inv of (db.invoices || [])) {
     if (inv.status !== 'paid') continue;
+    // v136: an estimate's deposit invoice whose payment was propagated
+    // onto its order (r.payment.invoiceId) is already counted on the
+    // orders rail above — counting it here too would double the books.
+    const lr136 = inv.requestId ? db.requests.find(x => x.id === inv.requestId) : null;
+    if (lr136 && lr136.payment && lr136.payment.invoiceId === inv.id) continue;
     addCollected('invoices', Math.round(((Number(inv.paidAmount) || 0) - (Number(inv.refundedCents) || 0)) * 100), inv.paidAt || '');
   }
   for (const b of ['month', 'all']) collected[b].total = money(collected[b].orders + collected[b].invoices + collected[b].carts);
@@ -9382,6 +9451,7 @@ async function handleRequest(req, res) {
       // every other ordering).
       const paidJob = (inv.jobId && db.jobs.find(x => x.id === inv.jobId)) || (inv.requestId && db.jobs.find(x => x.requestId === inv.requestId));
       if (paidJob) { accrueCaptainOverride(paidJob); jobTimelineMarkPaid(paidJob); } // v81: the cash/Zelle trail stamps the timeline too
+      propagateEstimateDepositPayment(inv); // v136: a hand-marked deposit payment writes the order + source cart too
       save();
       fireAutomation('invoice_paid', { invoice: publicInvoice(inv) });
       return send(res, 200, { invoice: publicInvoice(inv) });
@@ -9545,6 +9615,13 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
         const reg = await paypalCreateAndSendInvoice(inv);
         applyPaypalRegistry(inv, reg);
         inv.payMode = 'paypal';
+        // v136 (rail integrity): flipping an invoice to PayPal retires
+        // any stamped Stripe pay session — the same stale-session rule
+        // the PUT mode switch applies. Without this, a checkout link
+        // issued while the invoice was on Stripe could still complete
+        // and settle a PayPal-mode invoice through the Stripe webhook.
+        if (inv.paySessionId) { const staleSid = inv.paySessionId; inv.paySessionId = ''; if (stripeReady()) { try { await stripeApi('/checkout/sessions/' + staleSid + '/expire', {}); } catch (e) {} } }
+        inv.paypalOrderId = '';
         if (inv.status === 'draft') { inv.status = 'sent'; inv.sentAt = new Date().toISOString(); }
         audit(user, 'invoice.paypal_create', inv.id, 'PayPal #' + (inv.paypalNumber || '') + ' · ' + inv.paypalInvoiceId + ' · ' + usd(inv.total));
         notifyAdmins('invoice', 'PayPal invoice #' + (inv.paypalNumber || '') + ' created for ' + inv.id + ' (' + usd(inv.total) + ') and sent to ' + inv.customerEmail + '.');
@@ -9571,6 +9648,20 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
     if (removed.requestId) {
       const r = db.requests.find(x => x.id === removed.requestId);
       if (r && r.jobId === removed.id) { r.status = 'Approved'; delete r.jobId; r.messages = r.messages || []; r.messages.push({ from: 'team', name: 'General Handyman Solutions Team', text: 'Job ' + removed.id + ' was cancelled by the Team.', at: new Date().toISOString() }); }
+    }
+    // v136: a deleted job unlinks its work order. Before this, the WO
+    // kept a dangling linkedJobId pointing at a job that no longer
+    // exists and could sit at 'en_curso' forever — two views of one
+    // job, drifted apart. The WO itself is never deleted (it is the
+    // office's paper trail); an in-progress WO goes back to 'nueva'
+    // through the normal status path (history + audit) so it can be
+    // dispatched again.
+    for (const wo of (db.workOrders || [])) {
+      if (wo.linkedJobId !== removed.id) continue;
+      wo.linkedJobId = '';
+      if (wo.status === 'en_curso') setWorkOrderStatus(wo, 'nueva', user);
+      else wo.updatedAt = new Date().toISOString();
+      audit(user, 'workorder.unlink_job', wo.id, 'job ' + removed.id + ' deleted — link cleared, WO kept');
     }
     audit(user, 'job.delete', removed.id, removed.service || '');
     save(); emitJobStatus(removed, removed.status, 'Deleted'); return send(res, 200, { ok: true, deleted: removed.id });
@@ -11549,6 +11640,11 @@ const invPrintMatch = p.match(/^\/api\/admin\/invoices\/([\w-]+)\/print$/);
         if (!owns) return send(res, 403, { error: 'not allowed' });
         if (!r.estimate || !(r.estimate.bookingDue > 0)) return send(res, 400, { error: 'this request has nothing due to book' });
         if (r.estimatePaid) return send(res, 400, { error: 'already paid' });
+        // v136 (rail integrity): an estimate Gabriel sent by PayPal
+        // collects its booking due ONLY through its PayPal deposit
+        // invoice — this legacy card door (which settles the parallel
+        // estimatePaid trail) never overrides the rail he chose.
+        if (r.estimate.payRail === 'paypal') return send(res, 400, { error: 'this estimate is paid through PayPal — use the PayPal button on its invoice' });
         // $50 member estimate: only for ACTIVE members of any plan (HomeCare,
         // HomeCare Plus, Yard Care), and only when the amount due really is
         // the $50 member rate — otherwise use the normal pay button.
